@@ -128,7 +128,7 @@ app.get("/", (req, res) => {
 
 
 // ===== Persistent order storage (Supabase; service key stays on Render) =====
-const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\\/+$/, "");
+const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 const SAWWIQ_ADMIN_KEY = process.env.SAWWIQ_ADMIN_KEY?.trim();
 
