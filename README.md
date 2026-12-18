@@ -12,7 +12,7 @@
 | --- | --- |
 | `index.html` | كل الواجهة (عميل + مساعد + لوحة إدارة) |
 | `server.js` | API: حسابات، طلبات، إدارة، ذكاء اصطناعي |
-| `schema.sql` | جداول `users` و`orders` + الحماية (RLS) — آمن للتشغيل أكثر من مرة |
+| `schema.sql` | مخطط مرجعي لجدول `orders` (الجدول موجود على Supabase ومش محتاج تشغيل) |
 | `.github/workflows/validate.yml` | فحص صياغة الكود قبل الدمج |
 
 ## متغيرات البيئة على Render
@@ -29,17 +29,18 @@
 | `SAWWIQ_MAIL_FROM` | اختياري | اسم المرسل |
 | `SAWWIQ_EXTRA_ORIGINS` | اختياري | أصول إضافية للتجربة المحلية فقط (مفصولة بفاصلة) |
 
-## تشغيل قاعدة البيانات
+## الحسابات وقاعدة البيانات
 
-افتح Supabase → SQL Editor → الصق محتوى `schema.sql` → Run.
-السكريبت يضيف الناقص فقط ولا يمسح أي بيانات.
+- الحسابات بتستخدم **Supabase Auth** المدمج (`auth.users`): كلمة المرور مشفّرة بـ bcrypt من Supabase، والاسم/الهاتف/الدولة في `user_metadata`. مفيش جدول `users` مخصص ومفيش SQL مطلوب.
+- الطلبات في جدول `public.orders` (موجود بالفعل). كل طلب مربوط بـ `client_ref` = معرّف المستخدم.
+- السيرفر بيستخدم مفتاح `sb_secret_` على REST وAuth API، وRLS مقفول على الجداول.
 
 ## واجهات الـAPI
 
 | المسار | الوصف |
 | --- | --- |
 | `GET /api/health` | حالة الخدمة (`orderStorageConfigured` / `adminConfigured`) |
-| `POST /api/auth/register` | إنشاء حساب (الاسم، البريد، الهاتف، الدولة، كلمة المرور) |
+| `POST /api/auth/register` | إنشاء حساب عبر Supabase Auth (الاسم، البريد، الهاتف، الدولة، كلمة المرور) |
 | `POST /api/auth/login` | تسجيل الدخول → توكن |
 | `GET /api/auth/me` | بيانات الحساب الحالي |
 | `POST /api/auth/request-reset` / `reset-password` | استعادة كلمة المرور بكود على البريد |
