@@ -659,6 +659,17 @@ flex-direction:column;
 .info-updated{color:#64748b;font-size:13px}
 .footer-links{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin:8px 0}
 .footer-links a{color:#22c55e;text-decoration:none;font-size:14px;cursor:pointer}
+/* ===== الحسابات وعرض المبالغ ===== */
+.auth-alt{text-align:center;font-size:13px;color:#64748b;margin-top:14px}
+.auth-alt button{background:none;border:0;color:#15803d;font-weight:bold;text-decoration:underline;font-size:13px;padding:0}
+.auth-error{display:none;margin-top:12px;padding:10px 12px;border-radius:10px;background:#fee2e2;color:#991b1b;font-size:13px;border:1px solid #fecaca}
+.btn-logout{background:#ef4444;color:#fff;border:0;padding:9px 16px;border-radius:10px;font-weight:bold;font-size:13px}
+@media(max-width:390px){
+.logo{font-size:20px}
+.nav button{font-size:10px;padding:6px 7px}
+.table-wrap table{font-size:12px}
+.section-title h2{font-size:19px}
+}
 </style>
 </head>
 
@@ -1654,19 +1665,15 @@ onclick="confirmPaymentAction()"
 </div>
 
 <div class="stat">
-<small>ميزانية الإعلانات</small>
+<small>ميزانية الإعلان (لـ Meta)</small>
 <strong id="statBudget">$0</strong>
 </div>
 
 <div class="stat">
-<small>عمولة سَوِّق</small>
+<small>عمولة سَوِّق (تدفعها لسَوِّق)</small>
 <strong id="statFees">$0</strong>
 </div>
 
-<div class="stat">
-<small>الإجمالي</small>
-<strong id="statTotal">$0</strong>
-</div>
 
 </div>
 
@@ -1681,6 +1688,15 @@ style="margin-bottom:20px"
 id="profileInfo"
 style="margin-top:10px"
 ></div>
+
+<button
+class="btn-logout"
+id="logoutButton"
+style="display:none;margin-top:12px"
+onclick="logout()"
+>
+🚪 تسجيل الخروج
+</button>
 
 </div>
 
@@ -1700,9 +1716,8 @@ style="margin-top:10px"
 <th>النشاط</th>
 <th>الدولة</th>
 <th>الباقة</th>
-<th>الميزانية</th>
-<th>العمولة</th>
-<th>الإجمالي</th>
+<th>ميزانية الإعلان</th>
+<th>عمولة سَوِّق</th>
 <th>الحالة</th>
 
 </tr>
@@ -1901,9 +1916,9 @@ onclick="clearAllOrders()"
 <th>النشاط</th>
 <th>الدولة</th>
 <th>الباقة</th>
-<th>الميزانية</th>
-<th>العمولة</th>
-<th>الإجمالي</th>
+<th>ميزانية الإعلان</th>
+<th>عمولة سَوِّق</th>
+<th>الإجمالي (داخلي)</th>
 <th>الدفع</th>
 <th>الحالة</th>
 <th>إجراء</th>
@@ -2044,17 +2059,18 @@ onclick="closeAuthModal()"
 ×
 </button>
 
-<h2 style="margin-bottom:5px">
+<h2 id="authTitle" style="margin-bottom:5px">
 👤 إنشاء حساب
 </h2>
 
 <p
+id="authSubtitle"
 style="color:#64748b;margin-bottom:20px"
 >
-أدخل بياناتك الأساسية للمتابعة.
+أدخل بياناتك وكلمة مرور لحسابك.
 </p>
 
-<div class="form-group">
+<div class="form-group auth-register-only">
 
 <label>الاسم</label>
 
@@ -2077,7 +2093,7 @@ placeholder="example@email.com"
 
 </div>
 
-<div class="form-group">
+<div class="form-group auth-register-only">
 
 <label>رقم الهاتف</label>
 
@@ -2088,7 +2104,7 @@ placeholder="رقم الهاتف"
 
 </div>
 
-<div class="form-group">
+<div class="form-group auth-register-only">
 
 <label>الدولة</label>
 
@@ -2113,8 +2129,37 @@ placeholder="رقم الهاتف"
 
 </div>
 
+<div class="form-group">
+
+<label>كلمة المرور</label>
+
+<input
+id="authPasswordInput"
+type="password"
+autocomplete="current-password"
+placeholder="8 أحرف على الأقل"
+>
+
+</div>
+
+<div class="form-group auth-register-only">
+
+<label>تأكيد كلمة المرور</label>
+
+<input
+id="authPassword2Input"
+type="password"
+autocomplete="new-password"
+placeholder="أعد كتابة كلمة المرور"
+>
+
+</div>
+
+<div class="auth-error" id="authError"></div>
+
 <button
 class="btn btn-primary"
+id="authSubmit"
 style="width:100%"
 onclick="handleLogin()"
 >
@@ -2123,12 +2168,55 @@ onclick="handleLogin()"
 
 </button>
 
+<div class="auth-alt" id="authForgot" style="display:none">
+<button type="button" onclick="startPasswordReset()">
+نسيت كلمة المرور؟
+</button>
+</div>
+
+<div id="resetPanel" style="display:none;margin-top:18px;border-top:1px solid #e2e8f0;padding-top:16px">
+
+<div class="form-group">
+<label>البريد الإلكتروني</label>
+<input id="resetEmailInput" type="email" placeholder="example@email.com">
+</div>
+
+<div class="form-group">
+<label>الكود المرسل على البريد</label>
+<input id="resetCodeInput" inputmode="numeric" placeholder="6 أرقام">
+</div>
+
+<div class="form-group">
+<label>كلمة المرور الجديدة</label>
+<input id="resetPasswordInput" type="password" placeholder="8 أحرف على الأقل">
+</div>
+
+<div class="auth-error" id="resetError"></div>
+
+<button class="btn btn-primary" id="resetSubmit" style="width:100%" onclick="submitPasswordReset()">
+حفظ كلمة المرور الجديدة
+</button>
+
+</div>
+
+<div class="auth-alt" id="authAlt"></div>
+
 </div>
 
 </div>
 
 
 <script>
+
+const API_BASE = "https://sawwiq-ai.onrender.com";
+
+// رقم الدعم: يتغيّر من هنا فقط. فاضي = رقم الواتساب مخفي لحد ما يتوفر رقم مخصص لسَوّق.
+const SUPPORT_WHATSAPP = "";
+
+let authMode = "register";
+
+let authToken =
+localStorage.getItem("sawwiq_token") || "";
 
 let currentUser =
 JSON.parse(localStorage.getItem("sawwiq_user")) || null;
@@ -2224,12 +2312,14 @@ renderAdmin();
 }
 
 
-function openAuthModal(){
+function openAuthModal(mode){
 
 const modal =
 document.getElementById("authModal");
 
 if(modal){
+
+setAuthMode(mode || "register");
 
 modal.classList.add("show");
 
@@ -2252,73 +2342,321 @@ modal.classList.remove("show");
 }
 
 
-function handleLogin(){
+function setAuthError(message){
 
-const name =
-document.getElementById("authNameInput")
-.value.trim();
+const box =
+document.getElementById("authError");
 
-const email =
-document.getElementById("authEmailInput")
-.value.trim();
+if(!box)return;
 
-const phone =
-document.getElementById("authPhoneInput")
-.value.trim();
+if(!message){
 
-const country =
-document.getElementById("authCountryInput")
-.value;
-
-if(!name || !email || !phone || !country){
-
-alert(
-"الرجاء تعبئة جميع البيانات المطلوبة."
-);
+box.style.display = "none";
+box.textContent = "";
 
 return;
 
 }
 
-currentUser = {
+box.textContent = message;
+box.style.display = "block";
 
-name:name,
-email:email,
-phone:phone,
-country:country,
-userId:"USER-" + Date.now()
+}
 
-};
 
-localStorage.setItem(
-"sawwiq_user",
-JSON.stringify(currentUser)
+function setAuthMode(mode){
+
+authMode = mode === "login" ? "login" : "register";
+
+const title = document.getElementById("authTitle");
+const sub = document.getElementById("authSubtitle");
+const submit = document.getElementById("authSubmit");
+const alt = document.getElementById("authAlt");
+
+if(title){
+title.textContent = authMode === "login" ? "🔑 تسجيل الدخول" : "👤 إنشاء حساب";
+}
+
+if(sub){
+sub.textContent = authMode === "login"
+? "أدخل بريدك وكلمة المرور."
+: "أدخل بياناتك وكلمة مرور لحسابك.";
+}
+
+if(submit){
+submit.textContent = authMode === "login" ? "دخول" : "إنشاء الحساب والمتابعة";
+}
+
+if(alt){
+alt.innerHTML = authMode === "login"
+? 'معندكش حساب؟ <button type="button" onclick="setAuthMode(\'register\')">أنشئ حساب جديد</button>'
+: 'عندك حساب بالفعل؟ <button type="button" onclick="setAuthMode(\'login\')">سجّل الدخول</button>';
+}
+
+document.querySelectorAll(".auth-register-only").forEach(function(el){
+el.style.display = authMode === "login" ? "none" : "";
+});
+
+const forgot = document.getElementById("authForgot");
+
+if(forgot){
+forgot.style.display = authMode === "login" ? "block" : "none";
+}
+
+const resetPanel = document.getElementById("resetPanel");
+
+if(resetPanel){
+resetPanel.style.display = "none";
+}
+
+setAuthError("");
+
+}
+
+
+async function handleLogin(){
+
+const name = document.getElementById("authNameInput").value.trim();
+const email = document.getElementById("authEmailInput").value.trim();
+const phone = document.getElementById("authPhoneInput").value.trim();
+const country = document.getElementById("authCountryInput").value;
+const password = document.getElementById("authPasswordInput").value;
+const password2 = document.getElementById("authPassword2Input").value;
+
+setAuthError("");
+
+if(!email || !password){
+setAuthError("أدخل البريد الإلكتروني وكلمة المرور.");
+return;
+}
+
+if(authMode === "register"){
+
+if(!name || !phone || !country){
+setAuthError("الرجاء تعبئة جميع البيانات المطلوبة.");
+return;
+}
+
+if(password.length < 8){
+setAuthError("كلمة المرور 8 أحرف على الأقل.");
+return;
+}
+
+if(password !== password2){
+setAuthError("كلمتا المرور غير متطابقتين.");
+return;
+}
+
+}
+
+const submit = document.getElementById("authSubmit");
+const originalLabel = submit ? submit.textContent : "";
+
+if(submit){
+submit.disabled = true;
+submit.textContent = "لحظة...";
+}
+
+try{
+
+const response = await fetch(
+API_BASE + (authMode === "register" ? "/api/auth/register" : "/api/auth/login"),
+{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify(
+authMode === "register"
+? {name:name,email:email,phone:phone,country:country,password:password}
+: {email:email,password:password}
+)
+}
 );
 
+const data = await response.json().catch(function(){return null;});
+
+if(!response.ok || !data || !data.success || !data.token){
+throw new Error((data && data.error) || "تعذر إتمام العملية.");
+}
+
+authToken = data.token;
+
+currentUser = {
+id:data.user.id,
+userId:data.user.id,
+name:data.user.name,
+email:data.user.email,
+phone:data.user.phone,
+country:data.user.country
+};
+
+localStorage.setItem("sawwiq_token", authToken);
+localStorage.setItem("sawwiq_user", JSON.stringify(currentUser));
+
+document.getElementById("authPasswordInput").value = "";
+document.getElementById("authPassword2Input").value = "";
+
 closeAuthModal();
+updateAuthUI();
+
+alert(authMode === "register" ? "تم إنشاء الحساب بنجاح ✅" : "تم تسجيل الدخول ✅");
+
+navigate("dashboard");
+
+}catch(error){
+
+setAuthError(error.message || "خطأ في الاتصال بالسيرفر.");
+
+}finally{
+
+if(submit){
+submit.disabled = false;
+submit.textContent = originalLabel;
+}
+
+}
+
+}
+
+
+function startPasswordReset(){
+
+const email =
+document.getElementById("authEmailInput").value.trim();
+
+if(!email){
+
+setAuthError("اكتب بريدك الإلكتروني في الخانة فوق الأول.");
+return;
+
+}
+
+setAuthError("");
+
+fetch(API_BASE + "/api/auth/request-reset", {
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({email:email})
+})
+.then(function(response){
+return response.json().catch(function(){return null;}).then(function(data){
+return {ok:response.ok, data:data};
+});
+})
+.then(function(result){
+
+if(!result.ok || !result.data || !result.data.success){
+
+setAuthError((result.data && result.data.error) || "تعذر إرسال الكود.");
+return;
+
+}
+
+document.getElementById("resetEmailInput").value = email;
+document.getElementById("resetPanel").style.display = "block";
+
+const box = document.getElementById("resetError");
+box.textContent = "تم إرسال الكود على بريدك. اكتبه تحت مع كلمة المرور الجديدة.";
+box.style.display = "block";
+
+})
+.catch(function(){
+setAuthError("خطأ في الاتصال بالسيرفر.");
+});
+
+}
+
+
+function submitPasswordReset(){
+
+const email = document.getElementById("resetEmailInput").value.trim();
+const code = document.getElementById("resetCodeInput").value.trim();
+const newPassword = document.getElementById("resetPasswordInput").value;
+const box = document.getElementById("resetError");
+const button = document.getElementById("resetSubmit");
+
+function fail(message){
+box.textContent = message;
+box.style.display = "block";
+}
+
+if(!email || !code || !newPassword){
+fail("كمّل البريد والكود وكلمة المرور الجديدة.");
+return;
+}
+
+if(newPassword.length < 8){
+fail("كلمة المرور 8 أحرف على الأقل.");
+return;
+}
+
+if(button){ button.disabled = true; button.textContent = "لحظة..."; }
+
+fetch(API_BASE + "/api/auth/reset-password", {
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({email:email,code:code,newPassword:newPassword})
+})
+.then(function(response){
+return response.json().catch(function(){return null;}).then(function(data){
+return {ok:response.ok, data:data};
+});
+})
+.then(function(result){
+
+if(!result.ok || !result.data || !result.data.success){
+fail((result.data && result.data.error) || "تعذر تغيير كلمة المرور.");
+return;
+
+}
+
+alert("تم تغيير كلمة المرور ✅\nسجّل الدخول بكلمة المرور الجديدة.");
+
+document.getElementById("resetCodeInput").value = "";
+document.getElementById("resetPasswordInput").value = "";
+
+setAuthMode("login");
+
+})
+.catch(function(){
+fail("خطأ في الاتصال بالسيرفر.");
+})
+.finally(function(){
+if(button){ button.disabled = false; button.textContent = "حفظ كلمة المرور الجديدة"; }
+});
+
+}
+
+
+function logout(){
+
+authToken = "";
+currentUser = null;
+userOrders = [];
+
+localStorage.removeItem("sawwiq_token");
+localStorage.removeItem("sawwiq_user");
+localStorage.removeItem("sawwiq_orders");
 
 updateAuthUI();
 
-alert(
-"تم إنشاء الحساب بنجاح ✅"
-);
-
-navigate("dashboard");
+navigate("home");
 
 }
 
 
 function updateAuthUI(){
 
-const button =
-document.getElementById("authButton");
+const button = document.getElementById("authButton");
 
-if(!button)return;
+if(button){
+button.textContent = currentUser ? "👤 حسابي" : "تسجيل / دخول";
+}
 
-button.textContent =
-currentUser
-? "👤 حسابي"
-: "تسجيل / دخول";
+const out = document.getElementById("logoutButton");
+
+if(out){
+out.style.display = currentUser ? "inline-block" : "none";
+}
 
 }
 
@@ -2357,7 +2695,6 @@ return {
 
 budget:budget,
 fee:fee,
-total:budget + fee,
 percentage:pkg.fee,
 packageName:pkg.name
 
@@ -2456,14 +2793,10 @@ return;
 const submitButton=document.querySelector("#campaign button[onclick='launchAICampaign()']");
 if(submitButton){submitButton.disabled=true;submitButton.textContent="جاري حفظ الطلب...";}
 try{
-const response=await fetch("https://sawwiq-ai.onrender.com/api/orders",{
+const response=await fetch(API_BASE+"/api/orders",{
 method:"POST",
-headers:{"Content-Type":"application/json"},
+headers:{"Content-Type":"application/json","Authorization":"Bearer "+authToken},
 body:JSON.stringify({
-clientRef:currentUser.userId,
-customerName:currentUser.name,
-customerEmail:currentUser.email,
-customerPhone:currentUser.phone,
 activityName:name,
 websiteUrl:url,
 budget,
@@ -2471,6 +2804,15 @@ country,
 packageKey
 })
 });
+if(response.status===401){
+authToken="";
+currentUser=null;
+localStorage.removeItem("sawwiq_token");
+localStorage.removeItem("sawwiq_user");
+updateAuthUI();
+openAuthModal("login");
+throw new Error("الجلسة انتهت. سجّل الدخول من جديد.");
+}
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success||!data.order){
 throw new Error(data?.error||"تعذر حفظ الطلب.");
@@ -2565,6 +2907,22 @@ localStorage.setItem(
 "sawwiq_orders",
 JSON.stringify(userOrders)
 );
+
+if(authToken){
+
+fetch(
+API_BASE + "/api/orders/" + encodeURIComponent(order.id),
+{
+method:"PATCH",
+headers:{
+"Content-Type":"application/json",
+"Authorization":"Bearer "+authToken
+},
+body:JSON.stringify({paymentMethod:methodName})
+}
+).catch(function(){});
+
+}
 
 }
 
@@ -2784,91 +3142,78 @@ order.id +
 
 "\n\nأرجو إرسال تفاصيل الدفع وتأكيد الطلب.";
 
+if(SUPPORT_WHATSAPP){
+
 window.open(
-"https://wa.me/201114858309?text=" +
+"https://wa.me/" + SUPPORT_WHATSAPP + "?text=" +
 encodeURIComponent(message),
 "_blank"
 );
+
+}else{
+
+alert(
+"تم حفظ اختيارك لطريقة الدفع ✅\n\nرقم الطلب: #" + order.id +
+"\n\nالطلب محفوظ باسم حسابك، وهنراجعه ونتواصل معك على بيانات حسابك لتأكيد الدفع. قناة الدعم هتتوفر قريبًا."
+);
+
+}
 
 navigate("dashboard");
 
 }
 
 
-function renderDashboard(){
+async function renderDashboard(){
 
 if(!currentUser){
 
-document.getElementById(
-"dashboardWelcome"
-).textContent =
-"يرجى تسجيل الدخول أولًا.";
+document.getElementById("dashboardWelcome").textContent = "يرجى تسجيل الدخول أولًا.";
 
-document.getElementById(
-"profileInfo"
-).innerHTML = `
-
+document.getElementById("profileInfo").innerHTML = `
 <div class="empty">
-
-قم بتسجيل الدخول أو إنشاء حساب
-لعرض بياناتك.
-
+قم بتسجيل الدخول أو إنشاء حساب لعرض بياناتك.
 </div>
-
 `;
 
-document.getElementById(
-"ordersTable"
-).innerHTML = `
-
+document.getElementById("ordersTable").innerHTML = `
 <tr>
-
-<td colspan="8">
-
+<td colspan="7">
 <div class="empty">
 لا توجد بيانات حتى الآن.
 </div>
-
 </td>
-
 </tr>
-
 `;
 
 return;
 
 }
 
-document.getElementById(
-"dashboardWelcome"
-).textContent =
-"مرحبًا بك في حسابك";
+if(authToken){
 
-document.getElementById(
-"profileInfo"
-).innerHTML = `
+try{
 
-<div>
-👤 الاسم:
-${escapeHTML(currentUser.name)}
-</div>
+const response = await fetch(
+API_BASE + "/api/my/orders",
+{headers:{"Authorization":"Bearer "+authToken}}
+);
 
-<div>
-📧 البريد:
-${escapeHTML(currentUser.email)}
-</div>
+if(response.status === 401){
+logout();
+return;
+}
 
-<div>
-📱 الهاتف:
-${escapeHTML(currentUser.phone)}
-</div>
+const data = await response.json().catch(function(){return null;});
 
-<div>
-🌍 الدولة:
-${escapeHTML(currentUser.country)}
-</div>
+if(response.ok && data && data.success && Array.isArray(data.orders)){
+userOrders = data.orders;
+localStorage.setItem("sawwiq_orders", JSON.stringify(userOrders));
+}
 
-`;
+}catch(e){}
+
+}
 
 const orders =
 userOrders.filter(function(o){
@@ -2892,7 +3237,6 @@ o.customer === currentUser.name
 
 let budget = 0;
 let fees = 0;
-let total = 0;
 
 orders.forEach(function(o){
 
@@ -2902,8 +3246,6 @@ Number(o.budget) || 0;
 fees +=
 Number(o.fee) || 0;
 
-total +=
-Number(o.total) || 0;
 
 });
 
@@ -2921,11 +3263,6 @@ document.getElementById(
 "statFees"
 ).textContent =
 "$" + fees.toFixed(2);
-
-document.getElementById(
-"statTotal"
-).textContent =
-"$" + total.toFixed(2);
 
 const tbody =
 document.getElementById("ordersTable");
@@ -2983,12 +3320,6 @@ $${Number(o.fee).toFixed(2)}
 </td>
 
 <td>
-<strong>
-$${Number(o.total).toFixed(2)}
-</strong>
-</td>
-
-<td>
 
 <span class="badge">
 ${escapeHTML(o.status)}
@@ -3011,7 +3342,7 @@ async function openAdmin(){
 const code=prompt("أدخل مفتاح الإدارة الآمن:");
 if(!code)return;
 try{
-const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders",{
+const response=await fetch(API_BASE + "/api/admin/orders",{
 headers:{"x-sawwiq-admin-key":code}
 });
 const data=await response.json().catch(()=>null);
@@ -3156,7 +3487,7 @@ $${Number(o.fee).toFixed(2)}
 </td>
 
 <td>
-$${Number(o.total).toFixed(2)}
+$${Number(o.totalInternal || 0).toFixed(2)}
 </td>
 
 <td>
@@ -3219,12 +3550,6 @@ ${o.status === "تم الانتهاء 🎉" ? "selected" : ""}
 
 </select>
 
-<button
-class="btn btn-danger btn-small"
-onclick="deleteOrder(${o.id})"
->
-حذف
-</button>
 
 </td>
 
@@ -3243,7 +3568,7 @@ if(!adminAccessKey){alert("جلسة الإدارة انتهت. افتح لوحة
 const order=userOrders.find(o=>String(o.id)===String(orderId));
 if(!order)return;
 try{
-const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders/"+encodeURIComponent(order.id),{
+const response=await fetch(API_BASE + "/api/admin/orders/"+encodeURIComponent(order.id),{
 method:"PATCH",
 headers:{"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey},
 body:JSON.stringify({status:newStatus})
@@ -3257,20 +3582,7 @@ renderAdmin();
 }
 
 async function deleteOrder(orderId){
-const order=userOrders.find(o=>String(o.id)===String(orderId));
-if(!order)return;
-if(!confirm("هل تريد حذف الطلب #"+order.id+"؟"))return;
-if(!adminAccessKey){alert("جلسة الإدارة انتهت.");return;}
-try{
-const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders/"+encodeURIComponent(order.id),{
-method:"DELETE",
-headers:{"x-sawwiq-admin-key":adminAccessKey}
-});
-const data=await response.json().catch(()=>null);
-if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر حذف الطلب.");
-userOrders=userOrders.filter(o=>String(o.id)!==String(orderId));
-renderAdmin();
-}catch(error){alert(error.message||"تعذر حذف الطلب.");}
+alert("حذف الطلبات متوقف. الطلبات بتتحفظ كسجل ولا يتم حذفها من لوحة الإدارة.");
 }
 
 function clearAllOrders(){
@@ -3366,7 +3678,7 @@ try{
 
 const response =
 await fetch(
-"https://sawwiq-ai.onrender.com/api/ai",
+API_BASE + "/api/ai",
 {
 
 method:"POST",
@@ -3423,7 +3735,7 @@ message:
 ميزانية الإعلان منفصلة عن عمولة سَوِّق.
 
 مثال:
-ميزانية إعلان $100 + عمولة 15% = إجمالي $115.
+ميزانية إعلان $100 تُدفع لـ Meta مباشرة، وعمولة سَوِّق $15 تُدفع لسَوِّق. مفيش مبلغ إجمالي بيجمع الاتنين، وممنوع تقول للعميل إنه هيدفع 115.
 
 طرق الدفع الموجودة حاليًا:
 - Binance Pay
@@ -3726,7 +4038,7 @@ try{
 
 const response =
 await fetch(
-"https://sawwiq-ai.onrender.com/api/ai",
+API_BASE + "/api/ai",
 {
 
 method:"POST",
@@ -3839,6 +4151,34 @@ note.style.display="block";
 note.textContent="ربط Meta قيد التجهيز وسيتوفر قريبًا. عند تفعيله ستسجّل الدخول من صفحة Meta الرسمية، ولن نطلب منك كلمة مرور Facebook.";
 }
 function initializeApp(){
+
+document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
+
+if(SUPPORT_WHATSAPP){
+
+a.setAttribute("href", "https://wa.me/" + SUPPORT_WHATSAPP);
+
+}else{
+
+const note = document.createElement("span");
+note.textContent = "قناة الدعم هتتوفر قريبًا.";
+a.replaceWith(note);
+
+}
+
+});
+
+const floatingSupport = document.querySelector("a.whatsapp");
+
+if(floatingSupport){
+
+if(SUPPORT_WHATSAPP){
+floatingSupport.setAttribute("href", "https://wa.me/" + SUPPORT_WHATSAPP);
+}else{
+floatingSupport.style.display = "none";
+}
+
+}
 
 updateAuthUI();
 
