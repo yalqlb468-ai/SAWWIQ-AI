@@ -129,7 +129,7 @@ app.get("/", (req, res) => {
 
 // ===== Persistent order storage (Supabase; service key stays on Render) =====
 const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+const SUPABASE_DATA_KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const SAWWIQ_ADMIN_KEY = process.env.SAWWIQ_ADMIN_KEY?.trim();
 
 const ORDER_PACKAGES = {
@@ -147,15 +147,15 @@ const ORDER_STATUSES = [
 ];
 
 function orderStoreReady() {
-  return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+  return Boolean(SUPABASE_URL && SUPABASE_DATA_KEY);
 }
 
 async function supabaseOrdersRequest(path, method = "GET", payload) {
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     method,
     headers: {
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: SUPABASE_DATA_KEY,
+      ...(SUPABASE_DATA_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${SUPABASE_DATA_KEY}` } : {}),
       "Content-Type": "application/json",
       Prefer: "return=representation"
     },
