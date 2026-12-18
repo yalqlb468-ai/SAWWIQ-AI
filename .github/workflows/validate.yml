@@ -1,0 +1,35 @@
+name: Validate SAWWIQ
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, feature/persistent-orders]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check backend JavaScript syntax
+        run: node --check server.js
+      - name: Extract and check inline frontend JavaScript
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, flags=re.I)
+          inline = [s for s in scripts if s.strip()]
+          if not inline:
+              raise SystemExit("No inline JavaScript found in index.html")
+          Path("/tmp/sawwiq-inline.js").write_text("\n;\n".join(inline), encoding="utf-8")
+          print(f"Extracted {len(inline)} inline script block(s)")
+          PY
+          node --check /tmp/sawwiq-inline.js

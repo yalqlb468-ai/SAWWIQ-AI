@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import OpenAI from "openai";
+import { randomInt, timingSafeEqual } from "node:crypto";
 
 const app = express();
 
@@ -123,6 +124,218 @@ app.get("/", (req, res) => {
     backend: "جاهز",
     provider: "Groq"
   });
+});
+
+
+// ===== Persistent order storage (Supabase; service key stays on Render) =====
+const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+const SUPABASE_DATA_KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+const SAWWIQ_ADMIN_KEY = process.env.SAWWIQ_ADMIN_KEY?.trim();
+
+const ORDER_PACKAGES = {
+  starter: { name: "البداية", fee: 20, min: 50, max: 90 },
+  growth: { name: "النمو", fee: 15, min: 100, max: 400 },
+  pro: { name: "الاحتراف", fee: 10, min: 500, max: 1000 }
+};
+
+const ORDER_STATUSES = [
+  "في انتظار الدفع 💳",
+  "في انتظار تأكيد التحويل عبر الواتساب 📞",
+  "تم تأكيد الدفع ✅",
+  "جاري التنفيذ 🚀",
+  "تم الانتهاء 🎉"
+];
+
+function orderStoreReady() {
+  return Boolean(SUPABASE_URL && SUPABASE_DATA_KEY);
+}
+
+async function supabaseOrdersRequest(path, method = "GET", payload) {
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SUPABASE_DATA_KEY,
+      ...(SUPABASE_DATA_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${SUPABASE_DATA_KEY}` } : {}),
+      "Content-Type": "application/json",
+      Prefer: "return=representation"
+    },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
+  });
+
+  const raw = await response.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+
+  if (!response.ok) {
+    console.error("Supabase orders request failed:", {
+      status: response.status,
+      code: data?.code || null
+    });
+    const error = new Error("تعذر حفظ بيانات الطلب.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function mapOrder(row) {
+  return {
+    id: row.order_code,
+    userId: row.client_ref || "",
+    customer: row.customer_name,
+    email: row.customer_email,
+    phone: row.customer_phone,
+    name: row.activity_name,
+    url: row.website_url,
+    budget: Number(row.budget),
+    fee: Number(row.fee_amount),
+    total: Number(row.total_amount),
+    country: row.country,
+    package: row.package_name,
+    percentage: Number(row.fee_percent),
+    payment: row.payment_method,
+    date: new Date(row.created_at).toLocaleString("ar-EG"),
+    status: row.status
+  };
+}
+
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "ok",
+    orderStorageConfigured: orderStoreReady(),
+    adminConfigured: Boolean(SAWWIQ_ADMIN_KEY)
+  });
+});
+
+function requireAdmin(req, res, next) {
+  const supplied = req.get("x-sawwiq-admin-key") || "";
+  if (!SAWWIQ_ADMIN_KEY || !supplied) {
+    return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
+  }
+  const expectedBuffer = Buffer.from(SAWWIQ_ADMIN_KEY);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (
+    expectedBuffer.length !== suppliedBuffer.length ||
+    !timingSafeEqual(expectedBuffer, suppliedBuffer)
+  ) {
+    return res.status(401).json({ success: false, error: "رمز الإدارة غير صحيح." });
+  }
+  next();
+}
+
+app.post("/api/orders", aiRateLimit, async (req, res) => {
+  if (!orderStoreReady()) {
+    return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
+  }
+
+  try {
+    const {
+      clientRef, customerName, customerEmail, customerPhone,
+      activityName, websiteUrl, budget, country, packageKey
+    } = req.body || {};
+
+    const pkg = ORDER_PACKAGES[packageKey];
+    const amount = Number(budget);
+    let parsedUrl = null;
+    try { parsedUrl = new URL(String(websiteUrl || "")); } catch { parsedUrl = null; }
+
+    if (
+      !pkg ||
+      !Number.isFinite(amount) ||
+      amount < pkg.min || amount > pkg.max ||
+      !String(customerName || "").trim() || String(customerName).length > 100 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customerEmail || "")) ||
+      String(customerEmail).length > 180 ||
+      !String(customerPhone || "").trim() || String(customerPhone).length > 40 ||
+      !String(activityName || "").trim() || String(activityName).length > 140 ||
+      !parsedUrl || !["http:", "https:"].includes(parsedUrl.protocol) ||
+      !String(country || "").trim() || String(country).length > 60
+    ) {
+      return res.status(400).json({ success: false, error: "راجع بيانات الطلب والميزانية والباقة." });
+    }
+
+    const feeAmount = Number((amount * pkg.fee / 100).toFixed(2));
+    const totalAmount = Number((amount + feeAmount).toFixed(2));
+    const orderCode = randomInt(10000000, 100000000).toString();
+
+    const rows = await supabaseOrdersRequest("orders", "POST", {
+      order_code: orderCode,
+      client_ref: String(clientRef || "").slice(0, 80) || null,
+      customer_name: String(customerName).trim(),
+      customer_email: String(customerEmail).trim().toLowerCase(),
+      customer_phone: String(customerPhone).trim(),
+      activity_name: String(activityName).trim(),
+      website_url: parsedUrl.toString(),
+      budget: amount,
+      fee_percent: pkg.fee,
+      fee_amount: feeAmount,
+      total_amount: totalAmount,
+      country: String(country).trim(),
+      package_key: packageKey,
+      package_name: pkg.name
+    });
+
+    if (!Array.isArray(rows) || !rows[0]) {
+      return res.status(500).json({ success: false, error: "لم يتم تأكيد حفظ الطلب." });
+    }
+    return res.status(201).json({ success: true, order: mapOrder(rows[0]) });
+  } catch (error) {
+    console.error("Order creation error:", error?.message || "unknown");
+    return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
+  }
+});
+
+app.get("/api/admin/orders", requireAdmin, async (req, res) => {
+  if (!orderStoreReady()) {
+    return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
+  }
+  try {
+    const rows = await supabaseOrdersRequest("orders?select=*&order=created_at.desc&limit=500");
+    return res.json({ success: true, orders: (rows || []).map(mapOrder) });
+  } catch {
+    return res.status(500).json({ success: false, error: "تعذر تحميل الطلبات." });
+  }
+});
+
+app.patch("/api/admin/orders/:orderCode", requireAdmin, async (req, res) => {
+  if (!orderStoreReady()) {
+    return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
+  }
+  const status = req.body?.status;
+  if (!ORDER_STATUSES.includes(status)) {
+    return res.status(400).json({ success: false, error: "حالة الطلب غير صالحة." });
+  }
+  try {
+    const rows = await supabaseOrdersRequest(
+      `orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`,
+      "PATCH",
+      { status, updated_at: new Date().toISOString() }
+    );
+    if (!Array.isArray(rows) || !rows[0]) {
+      return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    }
+    return res.json({ success: true, order: mapOrder(rows[0]) });
+  } catch {
+    return res.status(500).json({ success: false, error: "تعذر تحديث الطلب." });
+  }
+});
+
+app.delete("/api/admin/orders/:orderCode", requireAdmin, async (req, res) => {
+  if (!orderStoreReady()) {
+    return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
+  }
+  try {
+    const rows = await supabaseOrdersRequest(
+      `orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`,
+      "DELETE"
+    );
+    if (!Array.isArray(rows) || !rows[0]) {
+      return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    }
+    return res.json({ success: true });
+  } catch {
+    return res.status(500).json({ success: false, error: "تعذر حذف الطلب." });
+  }
 });
 
 app.post("/api/ai", aiRateLimit, async (req, res) => {
