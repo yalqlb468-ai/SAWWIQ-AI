@@ -244,7 +244,7 @@ app.post("/api/orders", aiRateLimit, async (req, res) => {
       !Number.isFinite(amount) ||
       amount < pkg.min || amount > pkg.max ||
       !String(customerName || "").trim() || String(customerName).length > 100 ||
-      !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(customerEmail || "")) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customerEmail || "")) ||
       String(customerEmail).length > 180 ||
       !String(customerPhone || "").trim() || String(customerPhone).length > 40 ||
       !String(activityName || "").trim() || String(activityName).length > 140 ||
