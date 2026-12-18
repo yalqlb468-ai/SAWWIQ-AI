@@ -3215,6 +3215,33 @@ localStorage.setItem("sawwiq_orders", JSON.stringify(userOrders));
 
 }
 
+document.getElementById("dashboardWelcome").textContent =
+"مرحبًا بك " + (currentUser.name || "") + " 👋";
+
+document.getElementById("profileInfo").innerHTML = `
+
+<div>
+👤 الاسم:
+<strong>${escapeHTML(currentUser.name)}</strong>
+</div>
+
+<div>
+📧 البريد:
+<strong>${escapeHTML(currentUser.email)}</strong>
+</div>
+
+<div>
+📱 الهاتف:
+<strong>${escapeHTML(currentUser.phone)}</strong>
+</div>
+
+<div>
+🌍 الدولة:
+<strong>${escapeHTML(currentUser.country)}</strong>
+</div>
+
+`;
+
 const orders =
 userOrders.filter(function(o){
 
