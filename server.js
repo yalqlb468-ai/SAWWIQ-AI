@@ -323,25 +323,74 @@ setInterval(() => {
   }
 }, 10 * MINUTE_MS);
 
+/* =========================
+   الحسابات عبر Supabase Auth (من غير جدول إضافى)
+========================= */
+
+async function supabaseAuthRequest(path, method = "GET", payload) {
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SUPABASE_DATA_KEY,
+      Authorization: `Bearer ${SUPABASE_DATA_KEY}`,
+      "Content-Type": "application/json"
+    },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
+  });
+  const raw = await response.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+  if (!response.ok) {
+    console.error("Supabase auth request failed:", {
+      status: response.status,
+      code: data?.code || data?.error_code || null
+    });
+  }
+  return { ok: response.ok, status: response.status, data };
+}
+
+function mapAuthUser(user) {
+  const meta = (user && user.user_metadata) || {};
+  return {
+    id: user.id,
+    name: String(meta.name || ""),
+    email: user.email || "",
+    phone: String(meta.phone || ""),
+    country: String(meta.country || ""),
+    emailVerified: Boolean(user.email_confirmed_at || user.confirmed_at),
+    createdAt: user.created_at
+  };
+}
+
+async function fetchAuthUser(userId) {
+  const { ok, data } = await supabaseAuthRequest(`admin/users/${encodeURIComponent(userId)}`);
+  return ok && data && data.id ? data : null;
+}
+
+async function findAuthUserByEmail(email) {
+  const { ok, data } = await supabaseAuthRequest("admin/users?page=1&per_page=200");
+  if (!ok || !Array.isArray(data?.users)) return null;
+  const target = String(email || "").toLowerCase();
+  return data.users.find((u) => String(u.email || "").toLowerCase() === target) || null;
+}
+
 async function requireAuth(req, res, next) {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام الحسابات غير مهيأ بعد." });
   }
   const header = req.get("authorization") || "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  const data = readToken(token);
-  if (!data) {
+  const session = readToken(token);
+  if (!session) {
     return res.status(401).json({ success: false, error: "الجلسة منتهية. سجّل الدخول من جديد." });
   }
   try {
-    const rows = await supabaseOrdersRequest(
-      `users?select=*&id=eq.${encodeURIComponent(data.sub)}&limit=1`
-    );
-    const user = Array.isArray(rows) ? rows[0] : null;
+    const user = await fetchAuthUser(session.sub);
     if (!user) {
       return res.status(401).json({ success: false, error: "الحساب غير موجود." });
     }
-    req.user = user;
+    req.authUser = user;
+    req.user = mapAuthUser(user);
     return next();
   } catch {
     return res.status(500).json({ success: false, error: "تعذر التحقق من الحساب حاليًا." });
@@ -372,33 +421,32 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
       });
     }
 
-    const existing = await supabaseOrdersRequest(
-      `users?select=id&email=eq.${encodeURIComponent(email)}&limit=1`
-    );
-    if (Array.isArray(existing) && existing.length) {
-      return res.status(409).json({
-        success: false,
-        error: "هذا البريد مسجّل بالفعل. استخدم تسجيل الدخول."
-      });
-    }
-
-    const rows = await supabaseOrdersRequest("users", "POST", {
-      name,
+    const { ok, status, data } = await supabaseAuthRequest("admin/users", "POST", {
       email,
-      phone,
-      country,
-      password_hash: hashPassword(password)
+      password,
+      email_confirm: true,
+      user_metadata: { name, phone, country }
     });
 
-    const user = Array.isArray(rows) ? rows[0] : null;
-    if (!user) {
-      return res.status(500).json({ success: false, error: "لم يتم تأكيد إنشاء الحساب." });
+    if (!ok || !data?.id) {
+      const code = String(data?.code || data?.error_code || "");
+      const message = String(data?.msg || data?.message || data?.error_description || "");
+      if (status === 422 || /exists|already|registered/i.test(code + " " + message)) {
+        return res.status(409).json({
+          success: false,
+          error: "هذا البريد مسجّل بالفعل. استخدم تسجيل الدخول."
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        error: "تعذر إنشاء الحساب. راجع البيانات وحاول مرة أخرى."
+      });
     }
 
     return res.status(201).json({
       success: true,
-      token: signToken(user.id),
-      user: mapUser(user)
+      token: signToken(data.id),
+      user: mapAuthUser(data)
     });
   } catch (error) {
     console.error("Register failed:", { status: error?.status || null });
@@ -418,19 +466,20 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
       return res.status(400).json({ success: false, error: "أدخل البريد وكلمة المرور." });
     }
 
-    const rows = await supabaseOrdersRequest(
-      `users?select=*&email=eq.${encodeURIComponent(email)}&limit=1`
-    );
-    const user = Array.isArray(rows) ? rows[0] : null;
+    const { ok, data } = await supabaseAuthRequest("token?grant_type=password", "POST", {
+      email,
+      password
+    });
 
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    const user = ok ? data?.user : null;
+    if (!user?.id) {
       return res.status(401).json({ success: false, error: "البريد أو كلمة المرور غير صحيحة." });
     }
 
     return res.json({
       success: true,
       token: signToken(user.id),
-      user: mapUser(user)
+      user: mapAuthUser(user)
     });
   } catch (error) {
     console.error("Login failed:", { status: error?.status || null });
@@ -439,7 +488,7 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
 });
 
 app.get("/api/auth/me", requireAuth, (req, res) => {
-  return res.json({ success: true, user: mapUser(req.user) });
+  return res.json({ success: true, user: req.user });
 });
 
 app.get("/api/my/orders", requireAuth, async (req, res) => {
@@ -452,43 +501,6 @@ app.get("/api/my/orders", requireAuth, async (req, res) => {
     return res.status(500).json({ success: false, error: "تعذر تحميل طلباتك حاليًا." });
   }
 });
-
-const adminFailures = new Map();
-const ADMIN_MAX_FAILURES = 10;
-const ADMIN_LOCK_MS = 15 * 60 * 1000;
-
-function requireAdmin(req, res, next) {
-  const ip = req.ip || "unknown";
-  const now = Date.now();
-  const record = adminFailures.get(ip) || { count: 0, since: now };
-  if (now - record.since > ADMIN_LOCK_MS) {
-    record.count = 0;
-    record.since = now;
-  }
-  if (record.count >= ADMIN_MAX_FAILURES) {
-    adminFailures.set(ip, record);
-    return res.status(429).json({ success: false, error: "محاولات إدارة كثيرة. حاول بعد 15 دقيقة." });
-  }
-
-  const supplied = req.get("x-sawwiq-admin-key") || "";
-  const ok = Boolean(SAWWIQ_ADMIN_KEY) && Boolean(supplied) && (() => {
-    const expectedBuffer = Buffer.from(SAWWIQ_ADMIN_KEY);
-    const suppliedBuffer = Buffer.from(supplied);
-    return (
-      expectedBuffer.length === suppliedBuffer.length &&
-      timingSafeEqual(expectedBuffer, suppliedBuffer)
-    );
-  })();
-
-  if (!ok) {
-    record.count += 1;
-    adminFailures.set(ip, record);
-    return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
-  }
-
-  adminFailures.delete(ip);
-  next();
-}
 
 app.post("/api/orders", aiRateLimit, requireAuth, async (req, res) => {
   if (!orderStoreReady()) {
@@ -513,7 +525,7 @@ app.post("/api/orders", aiRateLimit, requireAuth, async (req, res) => {
       !Number.isFinite(amount) ||
       amount < pkg.min || amount > pkg.max ||
       !String(customerName || "").trim() || String(customerName).length > 100 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(customerEmail || "")) ||
+      !EMAIL_RE.test(String(customerEmail || "")) ||
       String(customerEmail).length > 180 ||
       !String(customerPhone || "").trim() || String(customerPhone).length > 40 ||
       !String(activityName || "").trim() || String(activityName).length > 140 ||
@@ -537,8 +549,6 @@ app.post("/api/orders", aiRateLimit, requireAuth, async (req, res) => {
       budget: amount,
       fee_percent: pkg.fee,
       fee_amount: feeAmount,
-      // الإجمالي الداخلي = ميزانية الإعلان + العمولة. للاستخدام الإداري فقط،
-      // ومش بيظهر للعميل على إنه مبلغ مستحق للمنصة.
       total_amount: Number((amount + feeAmount).toFixed(2)),
       country: String(country).trim(),
       package_key: packageKey,
@@ -632,6 +642,16 @@ app.get("/api/auth/mail-status", (req, res) => {
   res.json({ configured: mailConfigured() });
 });
 
+async function patchAuthMetadata(user, extra) {
+  const merged = { ...(user.user_metadata || {}), ...extra };
+  const { ok, data } = await supabaseAuthRequest(
+    `admin/users/${encodeURIComponent(user.id)}`,
+    "PUT",
+    { user_metadata: merged }
+  );
+  return ok ? data : null;
+}
+
 app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
   if (!mailConfigured()) {
     return res.status(503).json({
@@ -641,7 +661,7 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
   }
   try {
     const code = makeCode();
-    await supabaseOrdersRequest(`users?id=eq.${encodeURIComponent(req.user.id)}`, "PATCH", {
+    await patchAuthMetadata(req.authUser, {
       verify_code_hash: hashCode(code),
       verify_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString()
     });
@@ -659,20 +679,20 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
 app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
   try {
     const code = String(req.body?.code || "").trim();
-    const expires = req.user.verify_code_expires ? new Date(req.user.verify_code_expires).getTime() : 0;
-    if (!req.user.verify_code_hash || !expires || Date.now() > expires) {
+    const meta = req.authUser.user_metadata || {};
+    const expires = meta.verify_code_expires ? new Date(meta.verify_code_expires).getTime() : 0;
+    if (!meta.verify_code_hash || !expires || Date.now() > expires) {
       return res.status(400).json({ success: false, error: "الكود منتهي. اطلب كود جديد." });
     }
-    if (!codeMatches(code, req.user.verify_code_hash)) {
+    if (!codeMatches(code, meta.verify_code_hash)) {
       return res.status(400).json({ success: false, error: "الكود غير صحيح." });
     }
-    const rows = await supabaseOrdersRequest(`users?id=eq.${encodeURIComponent(req.user.id)}`, "PATCH", {
-      email_verified: true,
+    await patchAuthMetadata(req.authUser, {
       verify_code_hash: null,
       verify_code_expires: null,
-      updated_at: new Date().toISOString()
+      email_verified_by_app: true
     });
-    return res.json({ success: true, user: mapUser(rows[0]) });
+    return res.json({ success: true, user: { ...req.user, emailVerified: true } });
   } catch {
     return res.status(500).json({ success: false, error: "تعذر تأكيد البريد حاليًا." });
   }
@@ -693,13 +713,10 @@ app.post("/api/auth/request-reset", authRateLimit, async (req, res) => {
     });
   }
   try {
-    const rows = await supabaseOrdersRequest(
-      `users?select=id,email&email=eq.${encodeURIComponent(email)}&limit=1`
-    );
-    const user = Array.isArray(rows) ? rows[0] : null;
+    const user = await findAuthUserByEmail(email);
     if (user) {
       const code = makeCode();
-      await supabaseOrdersRequest(`users?id=eq.${encodeURIComponent(user.id)}`, "PATCH", {
+      await patchAuthMetadata(user, {
         reset_code_hash: hashCode(code),
         reset_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString(),
         reset_attempts: 0
@@ -710,7 +727,6 @@ app.post("/api/auth/request-reset", authRateLimit, async (req, res) => {
         `كود استعادة كلمة المرور: ${code}\nصالح 15 دقيقة. لو مش إنت اللي طلبت، تجاهل الرسالة.`
       );
     }
-    // نفس الرد في الحالتين عشان محدش يعرف مين مسجل
     return res.json({ success: true, message: "لو البريد مسجّل، هيوصلك كود خلال دقائق." });
   } catch {
     return res.status(500).json({ success: false, error: "تعذر إرسال الكود حاليًا." });
@@ -733,38 +749,72 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
       });
     }
 
-    const rows = await supabaseOrdersRequest(
-      `users?select=*&email=eq.${encodeURIComponent(email)}&limit=1`
-    );
-    const user = Array.isArray(rows) ? rows[0] : null;
+    const user = await findAuthUserByEmail(email);
+    const meta = (user && user.user_metadata) || {};
+    const expires = meta.reset_code_expires ? new Date(meta.reset_code_expires).getTime() : 0;
 
-    const expires = user?.reset_code_expires ? new Date(user.reset_code_expires).getTime() : 0;
-    if (!user || !user.reset_code_hash || !expires || Date.now() > expires) {
+    if (!user || !meta.reset_code_hash || !expires || Date.now() > expires) {
       return res.status(400).json({ success: false, error: "الكود غير صحيح أو منتهي. اطلب كود جديد." });
     }
-    if (Number(user.reset_attempts || 0) >= MAX_RESET_ATTEMPTS) {
+    if (Number(meta.reset_attempts || 0) >= MAX_RESET_ATTEMPTS) {
       return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد." });
     }
-    if (!codeMatches(code, user.reset_code_hash)) {
-      await supabaseOrdersRequest(`users?id=eq.${encodeURIComponent(user.id)}`, "PATCH", {
-        reset_attempts: Number(user.reset_attempts || 0) + 1
-      });
+    if (!codeMatches(code, meta.reset_code_hash)) {
+      await patchAuthMetadata(user, { reset_attempts: Number(meta.reset_attempts || 0) + 1 });
       return res.status(400).json({ success: false, error: "الكود غير صحيح." });
     }
 
-    await supabaseOrdersRequest(`users?id=eq.${encodeURIComponent(user.id)}`, "PATCH", {
-      password_hash: hashPassword(newPassword),
-      reset_code_hash: null,
-      reset_code_expires: null,
-      reset_attempts: 0,
-      updated_at: new Date().toISOString()
-    });
+    const { ok } = await supabaseAuthRequest(
+      `admin/users/${encodeURIComponent(user.id)}`,
+      "PUT",
+      { password: newPassword, user_metadata: { ...(user.user_metadata || {}), reset_code_hash: null, reset_code_expires: null, reset_attempts: 0 } }
+    );
+    if (!ok) {
+      return res.status(500).json({ success: false, error: "تعذر تغيير كلمة المرور حاليًا." });
+    }
 
     return res.json({ success: true, message: "تم تغيير كلمة المرور. سجّل الدخول." });
   } catch {
     return res.status(500).json({ success: false, error: "تعذر تغيير كلمة المرور حاليًا." });
   }
 });
+
+const adminFailures = new Map();
+const ADMIN_MAX_FAILURES = 10;
+const ADMIN_LOCK_MS = 15 * 60 * 1000;
+
+function requireAdmin(req, res, next) {
+  const ip = req.ip || "unknown";
+  const now = Date.now();
+  const record = adminFailures.get(ip) || { count: 0, since: now };
+  if (now - record.since > ADMIN_LOCK_MS) {
+    record.count = 0;
+    record.since = now;
+  }
+  if (record.count >= ADMIN_MAX_FAILURES) {
+    adminFailures.set(ip, record);
+    return res.status(429).json({ success: false, error: "محاولات إدارة كثيرة. حاول بعد 15 دقيقة." });
+  }
+
+  const supplied = req.get("x-sawwiq-admin-key") || "";
+  const ok = Boolean(SAWWIQ_ADMIN_KEY) && Boolean(supplied) && (() => {
+    const expectedBuffer = Buffer.from(SAWWIQ_ADMIN_KEY);
+    const suppliedBuffer = Buffer.from(supplied);
+    return (
+      expectedBuffer.length === suppliedBuffer.length &&
+      timingSafeEqual(expectedBuffer, suppliedBuffer)
+    );
+  })();
+
+  if (!ok) {
+    record.count += 1;
+    adminFailures.set(ip, record);
+    return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
+  }
+
+  adminFailures.delete(ip);
+  next();
+}
 
 app.get("/api/admin/orders", requireAdmin, async (req, res) => {
   if (!orderStoreReady()) {
