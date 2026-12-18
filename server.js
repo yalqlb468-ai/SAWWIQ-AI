@@ -229,8 +229,10 @@ async function supabaseOrdersRequest(path, method = "GET", payload) {
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     method,
     headers: {
+      // Supabase الجديد بيستخدم sb_secret_... والمفتاح القديم service_role كان JWT (eyJ...).
+      // الاتنين بيشتغلوا بنفس الشكل: apikey + Authorization.
       apikey: SUPABASE_DATA_KEY,
-      ...(SUPABASE_DATA_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${SUPABASE_DATA_KEY}` } : {}),
+      Authorization: `Bearer ${SUPABASE_DATA_KEY}`,
       "Content-Type": "application/json",
       Prefer: "return=representation"
     },
