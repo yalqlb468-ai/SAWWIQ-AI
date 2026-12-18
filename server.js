@@ -199,6 +199,14 @@ function mapOrder(row) {
   };
 }
 
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "ok",
+    orderStorageConfigured: orderStoreReady(),
+    adminConfigured: Boolean(SAWWIQ_ADMIN_KEY)
+  });
+});
+
 function requireAdmin(req, res, next) {
   const supplied = req.get("x-sawwiq-admin-key") || "";
   if (!SAWWIQ_ADMIN_KEY || !supplied) {
