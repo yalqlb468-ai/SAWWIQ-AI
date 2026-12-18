@@ -664,10 +664,17 @@ flex-direction:column;
 .auth-alt button{background:none;border:0;color:#15803d;font-weight:bold;text-decoration:underline;font-size:13px;padding:0}
 .auth-error{display:none;margin-top:12px;padding:10px 12px;border-radius:10px;background:#fee2e2;color:#991b1b;font-size:13px;border:1px solid #fecaca}
 .btn-logout{background:#ef4444;color:#fff;border:0;padding:9px 16px;border-radius:10px;font-weight:bold;font-size:13px}
+@media(max-width:650px){
+.table-wrap table{min-width:560px}
+th,td{padding:8px 6px;font-size:12px}
+.table-wrap{-webkit-overflow-scrolling:touch}
+}
+
 @media(max-width:390px){
 .logo{font-size:20px}
 .nav button{font-size:10px;padding:6px 7px}
-.table-wrap table{font-size:12px}
+.table-wrap table{min-width:520px;font-size:11.5px}
+th,td{padding:7px 5px}
 .section-title h2{font-size:19px}
 }
 </style>
