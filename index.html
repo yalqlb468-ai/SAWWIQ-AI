@@ -1029,7 +1029,7 @@ y="280"
 وعمولة سَوِّق تُحسب بشكل منفصل.<br>
 
 مثال:
-ميزانية $100 + عمولة 15% = إجمالي $115.
+ميزانية الإعلان تُدفع مباشرة إلى Meta، وعمولة سَوِّق تُدفع إلى سَوِّق بشكل منفصل. مثال: عند ميزانية $100 تكون عمولة سَوِّق $15.
 
 </div>
 
@@ -1357,7 +1357,7 @@ onchange="updateCampaignCost()"
 class="fee-box"
 id="campaignCost"
 >
-أدخل الميزانية لحساب الإجمالي.
+أدخل الميزانية لمعرفة المبلغ المستحق لسَوِّق.
 </div>
 
 <button
@@ -1411,8 +1411,7 @@ onclick="launchAICampaign()"
 
 <div class="fee-box">
 
-$50 إعلان + $10 عمولة =
-<strong>$60</strong>
+ميزانية Meta: $50 تُدفع مباشرة إلى Meta.<br>عمولة سَوِّق: <strong>$10</strong> تُدفع إلى سَوِّق.
 
 </div>
 
@@ -1453,8 +1452,7 @@ onclick="choosePackage('starter')"
 
 <div class="fee-box">
 
-$100 إعلان + $15 عمولة =
-<strong>$115</strong>
+ميزانية Meta: $100 تُدفع مباشرة إلى Meta.<br>عمولة سَوِّق: <strong>$15</strong> تُدفع إلى سَوِّق.
 
 </div>
 
@@ -1491,8 +1489,7 @@ onclick="choosePackage('growth')"
 
 <div class="fee-box">
 
-$500 إعلان + $50 عمولة =
-<strong>$550</strong>
+ميزانية Meta: $500 تُدفع مباشرة إلى Meta.<br>عمولة سَوِّق: <strong>$50</strong> تُدفع إلى سَوِّق.
 
 </div>
 
@@ -2388,7 +2385,7 @@ getPackageData();
 if(data.budget <= 0){
 
 box.innerHTML =
-"أدخل الميزانية لحساب عمولة سَوِّق والإجمالي.";
+"أدخل الميزانية لمعرفة عمولة سَوِّق المستحقة فقط.";
 
 return;
 
@@ -2420,26 +2417,13 @@ $${pkg.max}.
 
 box.innerHTML = `
 
-<strong>تفاصيل التكلفة:</strong><br>
+<strong>تفاصيل المبالغ:</strong><br>
 
-ميزانية الإعلان:
-<strong>
-$${data.budget.toFixed(2)}
-</strong>
+ميزانية الإعلان التي تدفعها مباشرة إلى Meta:
+<strong>${data.budget.toFixed(2)}</strong><br>
 
-<br>
-
-عمولة سَوِّق (${data.percentage}%):
-<strong>
-$${data.fee.toFixed(2)}
-</strong>
-
-<br>
-
-الإجمالي:
-<strong style="color:#15803d">
-$${data.total.toFixed(2)}
-</strong>
+المبلغ المستحق لسَوِّق (${data.percentage}%):
+<strong style="color:#15803d">${data.fee.toFixed(2)}</strong>
 
 ${rangeNotice}
 
@@ -2687,12 +2671,7 @@ $${Number(order.fee).toFixed(2)}
 (${order.percentage}%)
 </div>
 
-<div>
-💵 الإجمالي:
-<strong>
-$${Number(order.total).toFixed(2)}
-</strong>
-</div>
+
 
 <div>
 💳 طريقة الدفع:
@@ -2799,9 +2778,6 @@ Number(order.fee).toFixed(2) +
 " (" +
 order.percentage +
 "%)" +
-
-"\n\n💵 الإجمالي:\n$" +
-Number(order.total).toFixed(2) +
 
 "\n\n💳 طريقة الدفع:\n" +
 order.payment +
