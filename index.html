@@ -1025,11 +1025,8 @@ y="280"
 
 <strong>💡 كيف نحسب المبلغ؟</strong><br>
 
-ميزانية الإعلان تظل مخصصة للإعلان،
-وعمولة سَوِّق تُحسب بشكل منفصل.<br>
-
-مثال:
-ميزانية الإعلان تُدفع مباشرة إلى Meta، وعمولة سَوِّق تُدفع إلى سَوِّق بشكل منفصل. مثال: عند ميزانية $100 تكون عمولة سَوِّق $15.
+ميزانية الإعلان تُدفع مباشرة إلى Meta، وعمولة سَوِّق تُدفع إلى سَوِّق بشكل منفصل.<br>
+مثال: ميزانية $100 تُدفع إلى Meta، وعمولة سَوِّق $15 تُدفع إلى سَوِّق.
 
 </div>
 
@@ -2481,7 +2478,7 @@ throw new Error(data?.error||"تعذر حفظ الطلب.");
 const order=data.order;
 userOrders.push(order);
 localStorage.setItem("sawwiq_orders",JSON.stringify(userOrders));
-alert("تم حفظ طلبك على خادم سَوِّق بنجاح ✅\n\nرقم الطلب: #"+order.id+"\nميزانية الإعلان: $"+Number(order.budget).toFixed(2)+"\nعمولة سَوِّق: $"+Number(order.fee).toFixed(2)+"\nالإجمالي: $"+Number(order.total).toFixed(2));
+alert("تم حفظ طلبك على خادم سَوِّق بنجاح ✅\n\nرقم الطلب: #"+order.id+"\nميزانية الإعلان: $"+Number(order.budget).toFixed(2)+"\nالمبلغ المستحق لسَوِّق: $"+Number(order.fee).toFixed(2));
 navigate("payments");
 renderPaymentDetails();
 }catch(error){
