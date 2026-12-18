@@ -147,7 +147,12 @@ const ORDER_STATUSES = [
 ];
 
 function orderStoreReady() {
-  return Boolean(SUPABASE_URL && SUPABASE_DATA_KEY);
+  try {
+    const url = new URL(SUPABASE_URL || "");
+    return url.protocol === "https:" && Boolean(SUPABASE_DATA_KEY);
+  } catch {
+    return false;
+  }
 }
 
 async function supabaseOrdersRequest(path, method = "GET", payload) {
@@ -280,7 +285,7 @@ app.post("/api/orders", aiRateLimit, async (req, res) => {
     }
     return res.status(201).json({ success: true, order: mapOrder(rows[0]) });
   } catch (error) {
-    console.error("Order creation error:", error?.message || "unknown");
+    console.error("Order creation failed. Check SUPABASE_URL format and database permissions.");
     return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
   }
 });
