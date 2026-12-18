@@ -2448,161 +2448,63 @@ ${rangeNotice}
 }
 
 
-function launchAICampaign(){
+async function launchAICampaign(){
 
 if(!currentUser){
-
-alert(
-"يرجى إنشاء حساب أولًا."
-);
-
+alert("يرجى إنشاء حساب أولًا.");
 openAuthModal();
-
 return;
-
 }
 
-const name =
-document.getElementById("aiCampName")
-.value.trim();
+const name=document.getElementById("aiCampName").value.trim();
+const url=document.getElementById("aiCampUrl").value.trim();
+const budget=parseFloat(document.getElementById("aiCampBudget").value);
+const country=document.getElementById("aiCampCountry").value;
+const packageKey=document.getElementById("aiCampPackage").value;
+const pkg=PACKAGE_DATA[packageKey];
 
-const url =
-document.getElementById("aiCampUrl")
-.value.trim();
-
-const budget =
-parseFloat(
-document.getElementById("aiCampBudget")
-.value
-);
-
-const country =
-document.getElementById("aiCampCountry")
-.value;
-
-const packageKey =
-document.getElementById("aiCampPackage")
-.value;
-
-if(
-!name ||
-!url ||
-!budget ||
-!country
-){
-
-alert(
-"الرجاء تعبئة جميع بيانات الحملة."
-);
-
+if(!name||!url||!budget||!country||!pkg){
+alert("الرجاء تعبئة جميع بيانات الحملة.");
 return;
-
+}
+if(budget<pkg.min||budget>pkg.max){
+alert("ميزانية باقة "+pkg.name+" يجب أن تكون بين $"+pkg.min+" و $"+pkg.max+".");
+return;
 }
 
-const pkg =
-PACKAGE_DATA[packageKey];
-
-if(
-budget < pkg.min ||
-budget > pkg.max
-){
-
-alert(
-"ميزانية باقة " +
-pkg.name +
-"\nيجب أن تكون بين $" +
-pkg.min +
-" و $" +
-pkg.max +
-"."
-);
-
-return;
-
+const submitButton=document.querySelector("#campaign button[onclick='launchAICampaign()']");
+if(submitButton){submitButton.disabled=true;submitButton.textContent="جاري حفظ الطلب...";}
+try{
+const response=await fetch("https://sawwiq-ai.onrender.com/api/orders",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+clientRef:currentUser.userId,
+customerName:currentUser.name,
+customerEmail:currentUser.email,
+customerPhone:currentUser.phone,
+activityName:name,
+websiteUrl:url,
+budget,
+country,
+packageKey
+})
+});
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success||!data.order){
+throw new Error(data?.error||"تعذر حفظ الطلب.");
 }
-
-const fee =
-budget * pkg.fee / 100;
-
-const total =
-budget + fee;
-
-const order = {
-
-id:
-Math.floor(Math.random() * 900000) + 100000,
-
-userId:
-currentUser.userId,
-
-customer:
-currentUser.name,
-
-email:
-currentUser.email,
-
-phone:
-currentUser.phone,
-
-name:name,
-
-url:url,
-
-budget:budget,
-
-fee:fee,
-
-total:total,
-
-country:country,
-
-package:pkg.name,
-
-percentage:pkg.fee,
-
-payment:"لم يتم تحديد طريقة دفع بعد",
-
-date:new Date().toLocaleString("ar-EG"),
-
-status:"في انتظار الدفع 💳"
-
-};
-
+const order=data.order;
 userOrders.push(order);
-
-localStorage.setItem(
-"sawwiq_orders",
-JSON.stringify(userOrders)
-);
-
-alert(
-
-"تم إنشاء الطلب بنجاح ✅\n\n" +
-
-"رقم الطلب: #" +
-order.id +
-
-"\n\n" +
-
-"ميزانية الإعلان:\n$" +
-budget.toFixed(2) +
-
-"\n\n" +
-
-"عمولة سَوِّق:\n$" +
-fee.toFixed(2) +
-
-"\n\n" +
-
-"الإجمالي:\n$" +
-total.toFixed(2)
-
-);
-
+localStorage.setItem("sawwiq_orders",JSON.stringify(userOrders));
+alert("تم حفظ طلبك على خادم سَوِّق بنجاح ✅\n\nرقم الطلب: #"+order.id+"\nميزانية الإعلان: $"+Number(order.budget).toFixed(2)+"\nعمولة سَوِّق: $"+Number(order.fee).toFixed(2)+"\nالإجمالي: $"+Number(order.total).toFixed(2));
 navigate("payments");
-
 renderPaymentDetails();
-
+}catch(error){
+alert("لم يتم إنشاء الطلب: "+(error.message||"خطأ في الاتصال"));
+}finally{
+if(submitButton){submitButton.disabled=false;submitButton.textContent="إنشاء الطلب والمتابعة";}
+}
 }
 
 
@@ -3130,25 +3032,25 @@ ${escapeHTML(o.status)}
 }
 
 
-function openAdmin(){
+let adminAccessKey="";
 
-const code =
-prompt(
-"أدخل رمز لوحة الإدارة للاختبار:"
-);
-
-if(code !== "SAWWIQ-ADMIN"){
-
-alert(
-"رمز الإدارة غير صحيح."
-);
-
-return;
-
-}
-
+async function openAdmin(){
+const code=prompt("أدخل مفتاح الإدارة الآمن:");
+if(!code)return;
+try{
+const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders",{
+headers:{"x-sawwiq-admin-key":code}
+});
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر التحقق من الإدارة.");
+adminAccessKey=code;
+userOrders=Array.isArray(data.orders)?data.orders:[];
 navigate("admin");
-
+renderAdmin();
+}catch(error){
+adminAccessKey="";
+alert(error.message||"تعذر فتح لوحة الإدارة.");
+}
 }
 
 
@@ -3362,111 +3264,44 @@ onclick="deleteOrder(${o.id})"
 }
 
 
-function changeOrderStatus(
-orderId,
-newStatus
-){
-
+async function changeOrderStatus(orderId,newStatus){
 if(!newStatus)return;
-
-const order =
-userOrders.find(function(o){
-
-return Number(o.id) ===
-Number(orderId);
-
-});
-
+if(!adminAccessKey){alert("جلسة الإدارة انتهت. افتح لوحة الإدارة مجددًا.");return;}
+const order=userOrders.find(o=>String(o.id)===String(orderId));
 if(!order)return;
-
-order.status =
-newStatus;
-
-localStorage.setItem(
-"sawwiq_orders",
-JSON.stringify(userOrders)
-);
-
+try{
+const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders/"+encodeURIComponent(order.id),{
+method:"PATCH",
+headers:{"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey},
+body:JSON.stringify({status:newStatus})
+});
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر تحديث الطلب.");
+const index=userOrders.findIndex(o=>String(o.id)===String(orderId));
+if(index>=0)userOrders[index]=data.order;
 renderAdmin();
-
-alert(
-"تم تحديث حالة الطلب ✅"
-);
-
+}catch(error){alert(error.message||"تعذر تحديث الطلب.");}
 }
 
-
-function deleteOrder(orderId){
-
-const order =
-userOrders.find(function(o){
-
-return Number(o.id) ===
-Number(orderId);
-
-});
-
+async function deleteOrder(orderId){
+const order=userOrders.find(o=>String(o.id)===String(orderId));
 if(!order)return;
-
-const ok =
-confirm(
-"هل تريد حذف الطلب #" +
-order.id +
-"؟"
-);
-
-if(!ok)return;
-
-userOrders =
-userOrders.filter(function(o){
-
-return Number(o.id) !==
-Number(orderId);
-
+if(!confirm("هل تريد حذف الطلب #"+order.id+"؟"))return;
+if(!adminAccessKey){alert("جلسة الإدارة انتهت.");return;}
+try{
+const response=await fetch("https://sawwiq-ai.onrender.com/api/admin/orders/"+encodeURIComponent(order.id),{
+method:"DELETE",
+headers:{"x-sawwiq-admin-key":adminAccessKey}
 });
-
-localStorage.setItem(
-"sawwiq_orders",
-JSON.stringify(userOrders)
-);
-
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر حذف الطلب.");
+userOrders=userOrders.filter(o=>String(o.id)!==String(orderId));
 renderAdmin();
-
+}catch(error){alert(error.message||"تعذر حذف الطلب.");}
 }
-
 
 function clearAllOrders(){
-
-if(!userOrders.length){
-
-alert(
-"لا توجد بيانات لمسحها."
-);
-
-return;
-
-}
-
-const ok =
-confirm(
-"هل أنت متأكد من مسح جميع طلبات الاختبار؟"
-);
-
-if(!ok)return;
-
-userOrders = [];
-
-localStorage.setItem(
-"sawwiq_orders",
-JSON.stringify(userOrders)
-);
-
-renderAdmin();
-
-alert(
-"تم مسح بيانات الاختبار ✅"
-);
-
+alert("الحذف الجماعي متوقف لحماية سجلات العملاء. احذف الطلبات بشكل فردي بعد المراجعة.");
 }
 
 
