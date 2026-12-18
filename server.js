@@ -370,7 +370,7 @@ app.post("/api/ai", aiRateLimit, async (req, res) => {
     console.log("================================");
 
     const response = await client.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
       max_tokens: 1500,
       messages: [
         {
