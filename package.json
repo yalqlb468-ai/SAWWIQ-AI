@@ -1,14 +1,20 @@
 {
   "name": "sawwiq-ai",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Backend الذكاء الاصطناعي لمنصة سوق SAWWIQ",
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/api.test.js test/meta.test.js test/meta-flag-off.test.js test/meta-failures.test.js",
+    "test:browser": "node --test test/browser.test.js",
+    "test:all": "npm test && npm run test:browser"
   },
   "dependencies": {
     "express": "^5.1.0",
     "openai": "^5.12.0",
     "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.0.0"
   }
 }

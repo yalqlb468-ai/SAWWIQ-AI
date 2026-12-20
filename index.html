@@ -1652,6 +1652,7 @@ onclick="confirmPaymentAction()"
 <span class="meta-status" id="metaStatus">غير مربوط</span>
 <p>اربط حسابك الإعلاني على Meta ليساعدك سَوِّق في تجهيز الحملات. يتم الربط عبر تسجيل الدخول الرسمي من Meta، ولن نطلب منك كلمة مرور Facebook أبدًا.</p>
 <button class="btn btn-primary" onclick="connectMetaPlaceholder()">🔗 ربط حسابي بسَوِّق</button>
+<button class="btn" id="metaDisconnect" style="display:none;margin-top:8px" onclick="disconnectMeta()">إلغاء الربط</button>
 <div class="meta-note" id="metaNote"></div>
 </div>
 <div class="card" style="margin-bottom:20px">
@@ -4177,13 +4178,127 @@ history.replaceState(null,"",location.pathname+location.search);
 openAdmin();
 }
 }
-function connectMetaPlaceholder(){
-if(!currentUser){openAuthModal();return;}
+// ربط Meta: مقفول افتراضيًا. يتفعّل بعد ما السيرفر يتنشر بـ SAWWIQ_META_ENABLED=1
+// وبعده غيّر القيمة هنا إلى true.
+const META_ENABLED = false;
+
+function metaNote(text){
 var note=document.getElementById("metaNote");
 if(!note)return;
 note.style.display="block";
-note.textContent="ربط Meta قيد التجهيز وسيتوفر قريبًا. عند تفعيله ستسجّل الدخول من صفحة Meta الرسمية، ولن نطلب منك كلمة مرور Facebook.";
+note.textContent=text;
 }
+
+function connectMetaPlaceholder(){
+if(!currentUser){openAuthModal();return;}
+if(!META_ENABLED){
+metaNote("ربط Meta قيد التجهيز وسيتوفر قريبًا. عند تفعيله ستسجّل الدخول من صفحة Meta الرسمية، ولن نطلب منك كلمة مرور Facebook.");
+return;
+}
+connectMeta();
+}
+
+// الخطوة 1: السيرفر يرجّع رابط Meta الرسمي. مفيش كوكيز في الفلو خالص.
+async function connectMeta(){
+if(!currentUser||!authToken){openAuthModal();return;}
+try{
+metaNote("جاري تحويلك إلى صفحة Meta الرسمية...");
+var response=await fetch(API_BASE+"/api/meta/oauth/start",{
+method:"POST",
+headers:{"Authorization":"Bearer "+authToken}
+});
+var data=await response.json().catch(function(){return null;});
+if(!response.ok||!data||!data.authUrl){
+throw new Error((data&&data.error)||"تعذر بدء الربط.");
+}
+location.href=data.authUrl;
+}catch(error){
+metaNote(error.message||"تعذر بدء الربط حاليًا.");
+}
+}
+
+// الخطوة 3: بعد رجوع Meta الصفحة بتوصل بـ ?meta=pending&ref=...
+// بنكمّل الربط بتوكن المستخدم نفسه، والسيرفر بيتأكد إن الـref تابع لنفس الحساب.
+async function completeMeta(ref){
+if(!authToken){
+metaNote("سجّل الدخول الأول لإكمال ربط Meta.");
+return;
+}
+try{
+metaNote("جاري إكمال الربط...");
+var response=await fetch(API_BASE+"/api/meta/oauth/complete",{
+method:"POST",
+headers:{"Content-Type":"application/json","Authorization":"Bearer "+authToken},
+body:JSON.stringify({ref:ref})
+});
+var data=await response.json().catch(function(){return null;});
+if(!response.ok||!data||!data.success){
+throw new Error((data&&data.error)||"تعذر إكمال الربط.");
+}
+renderMetaStatus(data);
+metaNote("تم ربط حساب Meta بنجاح.");
+}catch(error){
+metaNote(error.message||"ما اكتملش الربط. جرّب تاني.");
+}
+}
+
+function renderMetaStatus(data){
+var status=document.getElementById("metaStatus");
+var button=document.getElementById("metaDisconnect");
+if(!status)return;
+if(data&&data.connected){
+status.textContent="مربوط"+(data.fbUserName?" — "+data.fbUserName:"");
+status.style.background="#166534";
+if(button)button.style.display="inline-block";
+}else if(data&&data.needsReconnect){
+status.textContent="يحتاج إعادة ربط";
+status.style.background="#9a3412";
+if(button)button.style.display="inline-block";
+}else{
+status.textContent="غير مربوط";
+status.style.background="#334155";
+if(button)button.style.display="none";
+}
+}
+
+function refreshMetaStatus(){
+if(!META_ENABLED||!authToken)return;
+fetch(API_BASE+"/api/meta/status",{headers:{"Authorization":"Bearer "+authToken}})
+.then(function(response){return response.json();})
+.then(function(data){if(data&&data.success)renderMetaStatus(data);})
+.catch(function(){});
+}
+
+async function disconnectMeta(){
+if(!META_ENABLED||!authToken)return;
+try{
+var response=await fetch(API_BASE+"/api/meta/oauth/disconnect",{
+method:"POST",
+headers:{"Authorization":"Bearer "+authToken}
+});
+if(!response.ok)throw new Error("تعذر إلغاء الربط.");
+renderMetaStatus({connected:false});
+metaNote("تم إلغاء الربط. تقدر تربط من جديد في أي وقت.");
+}catch(error){
+metaNote(error.message||"تعذر إلغاء الربط.");
+}
+}
+
+document.addEventListener("DOMContentLoaded",function(){
+refreshMetaStatus();
+var params=new URLSearchParams(location.search);
+var outcome=params.get("meta");
+if(!META_ENABLED||!outcome)return;
+if(outcome==="pending"){
+var ref=params.get("ref")||"";
+if(ref)completeMeta(ref);
+}else if(outcome==="connected"){
+metaNote("تم ربط حساب Meta بنجاح.");
+refreshMetaStatus();
+}else{
+metaNote("ما اكتملش الربط. جرّب تاني.");
+}
+});
 function initializeApp(){
 
 document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){

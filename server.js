@@ -2,8 +2,42 @@ import express from "express";
 import cors from "cors";
 import OpenAI from "openai";
 import { randomInt, timingSafeEqual, randomBytes, scryptSync, createHmac } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
 
 const app = express();
+
+/* =========================
+   تنظيف السجلات من أي سر
+   (سبب مشكلة سابقة: رابط فيه مفتاح اتطبع في لوج Render)
+========================= */
+
+export function redact(value) {
+  return String(value == null ? "" : value)
+    .replace(/sb_secret_[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/sb_publishable_[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, "[REDACTED]")
+    .replace(/\bgsk_[A-Za-z0-9]{10,}/g, "[REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9]{20,}/g, "[REDACTED]")
+    .replace(/\bEAA[A-Za-z0-9]{20,}/g, "[REDACTED]")
+    .replace(/(access_token=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(/(client_secret=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(/(apikey=)[^&\s"']+/gi, "$1[REDACTED]");
+}
+
+// أي خطأ بيتسجل بيمر من هنا: رسالة نظيفة بدون أسرار ولا روابط فيها مفاتيح
+function logError(scope, error, extra = {}) {
+  const message = error && error.message ? redact(error.message) : "";
+  console.error(
+    `[${scope}]`,
+    JSON.stringify({
+      ...extra,
+      status: (error && error.status) || null,
+      code: (error && error.code) || null,
+      message: message.slice(0, 200)
+    })
+  );
+}
 
 /* =========================
    الحماية: إعدادات عامة
@@ -32,7 +66,14 @@ app.use(
         return cb(null, true);
       }
       return cb(null, false);
-    }
+    },
+    // مهم جدًا: من غير السطر ده المتصفح بيرفض أي رد على طلب فيه credentials
+    // (زي /api/meta/oauth/start)، فربط Meta بيفشل من الواجهة. الأمان محفوظ لأن
+    // الـorigin قائمة محددة مش *
+    credentials: true,
+    methods: ["GET", "POST", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-sawwiq-admin-key"],
+    maxAge: 600
   })
 );
 
@@ -45,7 +86,10 @@ app.use(express.json({ limit: "32kb" }));
 ========================= */
 
 const PER_MINUTE = 6;
-const PER_DAY = 60;
+const PER_DAY = 40;
+// حدود التكلفة للمساعد الذكي (حماية من الاستهلاك غير المصرح)
+const AI_GLOBAL_PER_DAY = 400;      // سقف إجمالي لكل اليوم — أقصى خسارة ممكنة محدودة
+const AI_PER_USER_PER_DAY = 40;     // سقف لكل حساب مسجل
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -71,18 +115,82 @@ function aiRateLimit(req, res, next) {
   next();
 }
 
+// حد منفصل للطلبات (مش بيتشارك مع حد المساعد الذكي)
+const orderHits = new Map();
+
+function orderRateLimit(req, res, next) {
+  const ip = req.ip || "unknown";
+  const now = Date.now();
+  const recent = (orderHits.get(ip) || []).filter((t) => now - t < DAY_MS);
+  const lastMinute = recent.filter((t) => now - t < MINUTE_MS);
+  if (lastMinute.length >= 20 || recent.length >= 100) {
+    orderHits.set(ip, recent);
+    return res.status(429).json({ success: false, error: "طلبات كثيرة، حاول بعد قليل." });
+  }
+  recent.push(now);
+  orderHits.set(ip, recent);
+  next();
+}
+
 // تنظيف الذاكرة كل 10 دقايق
 setInterval(() => {
   const now = Date.now();
-  for (const [ip, times] of hits) {
-    const fresh = times.filter((t) => now - t < DAY_MS);
-    if (fresh.length) {
-      hits.set(ip, fresh);
-    } else {
-      hits.delete(ip);
+  for (const store of [hits, orderHits]) {
+    for (const [ip, times] of store) {
+      const fresh = times.filter((t) => now - t < DAY_MS);
+      if (fresh.length) {
+        store.set(ip, fresh);
+      } else {
+        store.delete(ip);
+      }
     }
   }
-}, 10 * MINUTE_MS);
+}, 10 * MINUTE_MS).unref?.();
+
+// بوابة إضافية للمساعد الذكي فقط: أصل مسموح + سقف يومي عام + سقف لكل حساب
+const aiUserHits = new Map();
+let aiGlobalDay = "";
+let aiGlobalCount = 0;
+
+function aiCostGuard(req, res, next) {
+  const origin = req.get("origin") || "";
+  if (!origin || !(ALLOWED_ORIGINS.includes(origin) || EXTRA_ORIGINS.includes(origin))) {
+    return res.status(403).json({
+      success: false,
+      error: "هذا الطلب غير مسموح من هذا المصدر."
+    });
+  }
+
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== aiGlobalDay) {
+    aiGlobalDay = day;
+    aiGlobalCount = 0;
+    aiUserHits.clear();
+  }
+  if (aiGlobalCount >= AI_GLOBAL_PER_DAY) {
+    return res.status(429).json({
+      success: false,
+      error: "خدمة الذكاء الاصطناعي وصلت حدها اليومي، جرّب بكرة."
+    });
+  }
+
+  const header = req.get("authorization") || "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  const session = token ? readToken(token) : null;
+  if (session && session.sub) {
+    const used = aiUserHits.get(session.sub) || 0;
+    if (used >= AI_PER_USER_PER_DAY) {
+      return res.status(429).json({
+        success: false,
+        error: "وصلت الحد اليومي للمساعد على حسابك. جرّب بكرة."
+      });
+    }
+    aiUserHits.set(session.sub, used + 1);
+  }
+
+  aiGlobalCount += 1;
+  next();
+}
 
 /* =========================
    إعداد Groq
@@ -93,14 +201,8 @@ const KEY_SOURCE = process.env.SAWWIQ_GROQ_KEY ? "SAWWIQ_GROQ_KEY" : "GROQ_API_K
 const RAW_KEY = process.env.SAWWIQ_GROQ_KEY || process.env.GROQ_API_KEY;
 const GROQ_API_KEY = RAW_KEY ? RAW_KEY.trim().replace(/^["']|["']$/g, "") : RAW_KEY;
 
-// فحص آمن: ما بيطبعش المفتاح نفسه، بس شكله
-console.log("Groq key check:", {
-  source: KEY_SOURCE,
-  exists: Boolean(RAW_KEY),
-  startsWithGsk: Boolean(GROQ_API_KEY && GROQ_API_KEY.startsWith("gsk_")),
-  length: GROQ_API_KEY ? GROQ_API_KEY.length : 0,
-  hadExtraSpacesOrQuotes: Boolean(RAW_KEY && RAW_KEY !== GROQ_API_KEY)
-});
+// فحص آمن: مفيش طباعة لأي جزء من المفتاح (ولا طوله ولا شكله)
+console.log("Groq key configured:", Boolean(GROQ_API_KEY));
 
 const client = GROQ_API_KEY
   ? new OpenAI({
@@ -137,6 +239,22 @@ app.get("/", (req, res) => {
 const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
 const SUPABASE_DATA_KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const SAWWIQ_ADMIN_KEY = process.env.SAWWIQ_ADMIN_KEY?.trim();
+
+// حماية من الخطأ اللي سبّب ظهور المفتاح في لوج Render قبل كده:
+// لو SUPABASE_URL فيه مفتاح بالغلط، بنعطّل التخزين بدل ما الرابط (والمفتاح جواه)
+// يوصل لأي رسالة خطأ أو لوج. القيمة نفسها مش بتتطبع أبدًا.
+const SUPABASE_URL_LOOKS_LIKE_KEY = /(sb_secret_|sb_publishable_|^eyJ|^rnd_)/.test(SUPABASE_URL || "");
+if (SUPABASE_URL_LOOKS_LIKE_KEY) {
+  console.error(
+    "[config] SUPABASE_URL مش رابط صالح (شكله مفتاح). التخزين والحسابات اتعطلوا لحد ما المتغير يتصحح. القيمة ما اتطبعتش."
+  );
+}
+if (SAWWIQ_ADMIN_KEY && SAWWIQ_ADMIN_KEY.length < 16) {
+  console.error("[config] SAWWIQ_ADMIN_KEY قصير (أقل من 16 حرف). استخدم مفتاح أطول.");
+}
+
+// إعداد ربط Meta — مقفول افتراضيًا (SAWWIQ_META_ENABLED=1 لتفعيله)
+const META_CONFIG = metaConfigFromEnv(process.env);
 
 // مفتاح توقيع جلسات الدخول. الأفضل يتحدد في إعدادات Render، ولو مش موجود بيتولد عند التشغيل
 // (في الحالة دي كل الجلسات بتنتهي مع كل إعادة تشغيل للسيرفر).
@@ -215,6 +333,7 @@ const ORDER_STATUSES = [
 ];
 
 function orderStoreReady() {
+  if (SUPABASE_URL_LOOKS_LIKE_KEY) return false;
   try {
     const url = new URL(SUPABASE_URL || "");
     // https دايمًا في الإنتاج. http مقبول فقط للتطوير المحلي على نفس الجهاز.
@@ -247,7 +366,7 @@ async function supabaseOrdersRequest(path, method = "GET", payload) {
     console.error("Supabase request failed:", {
       status: response.status,
       code: data?.code || null,
-      message: String(data?.message || "").slice(0, 160)
+      message: redact(String(data?.message || "")).slice(0, 160)
     });
     const error = new Error("تعذر حفظ بيانات الطلب.");
     error.status = response.status;
@@ -286,11 +405,14 @@ function mapOrder(row, options = {}) {
 }
 
 app.get("/api/health", (req, res) => {
-  res.json({
+  const meta = metaHealth(META_CONFIG);
+  res.set("Cache-Control", "no-store").json({
     status: "ok",
     orderStorageConfigured: orderStoreReady(),
     adminConfigured: Boolean(SAWWIQ_ADMIN_KEY),
-    accountsConfigured: orderStoreReady()
+    accountsConfigured: orderStoreReady(),
+    metaEnabled: meta.enabled,
+    metaConfigured: meta.configured
   });
 });
 
@@ -298,7 +420,7 @@ app.get("/api/health", (req, res) => {
    الحسابات: تسجيل ودخول حقيقي (كلمة مرور + جلسة موقعة)
 ========================= */
 
-const AUTH_PER_MINUTE = 10;
+const AUTH_PER_MINUTE = 20;
 const authHits = new Map();
 
 function authRateLimit(req, res, next) {
@@ -321,7 +443,7 @@ setInterval(() => {
     if (fresh.length) authHits.set(ip, fresh);
     else authHits.delete(ip);
   }
-}, 10 * MINUTE_MS);
+}, 10 * MINUTE_MS).unref?.();
 
 /* =========================
    الحسابات عبر Supabase Auth (من غير جدول إضافى)
@@ -367,11 +489,21 @@ async function fetchAuthUser(userId) {
   return ok && data && data.id ? data : null;
 }
 
+// البحث عن مستخدم بالبريد مع تصفّح كل الصفحات (كان بيبص على أول 200 حساب بس،
+// فاستعادة كلمة المرور كانت هتفشل لأي عميل بعد أول 200 حساب).
 async function findAuthUserByEmail(email) {
-  const { ok, data } = await supabaseAuthRequest("admin/users?page=1&per_page=200");
-  if (!ok || !Array.isArray(data?.users)) return null;
   const target = String(email || "").toLowerCase();
-  return data.users.find((u) => String(u.email || "").toLowerCase() === target) || null;
+  if (!target) return null;
+  const perPage = 200;
+  const maxPages = 50; // سقف آمن: 10,000 حساب
+  for (let page = 1; page <= maxPages; page += 1) {
+    const { ok, data } = await supabaseAuthRequest(`admin/users?page=${page}&per_page=${perPage}`);
+    if (!ok || !Array.isArray(data?.users) || data.users.length === 0) return null;
+    const match = data.users.find((u) => String(u.email || "").toLowerCase() === target);
+    if (match) return match;
+    if (data.users.length < perPage) return null;
+  }
+  return null;
 }
 
 async function requireAuth(req, res, next) {
@@ -502,7 +634,7 @@ app.get("/api/my/orders", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/orders", aiRateLimit, requireAuth, async (req, res) => {
+app.post("/api/orders", orderRateLimit, requireAuth, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
   }
@@ -783,7 +915,38 @@ const adminFailures = new Map();
 const ADMIN_MAX_FAILURES = 10;
 const ADMIN_LOCK_MS = 15 * 60 * 1000;
 
+// حد طلبات على مسارات الإدارة (حماية إضافية من التخمين والاستهلاك)
+const adminHits = new Map();
+const ADMIN_PER_MINUTE = 30;
+
+function adminRateLimit(req, res, next) {
+  const ip = req.ip || "unknown";
+  const now = Date.now();
+  const recent = (adminHits.get(ip) || []).filter((t) => now - t < MINUTE_MS);
+  if (recent.length >= ADMIN_PER_MINUTE) {
+    adminHits.set(ip, recent);
+    return res.status(429).json({ success: false, error: "طلبات إدارة كثيرة، حاول بعد دقيقة." });
+  }
+  recent.push(now);
+  adminHits.set(ip, recent);
+  next();
+}
+
+// تنظيف خرايط المحاولات كل 10 دقايق (كانت بتكبر بدون حد)
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, times] of adminHits) {
+    const fresh = times.filter((t) => now - t < MINUTE_MS);
+    if (fresh.length) adminHits.set(ip, fresh);
+    else adminHits.delete(ip);
+  }
+  for (const [ip, record] of adminFailures) {
+    if (now - record.since > ADMIN_LOCK_MS) adminFailures.delete(ip);
+  }
+}, 10 * MINUTE_MS).unref?.();
+
 function requireAdmin(req, res, next) {
+  res.set("Cache-Control", "no-store");
   const ip = req.ip || "unknown";
   const now = Date.now();
   const record = adminFailures.get(ip) || { count: 0, since: now };
@@ -816,22 +979,24 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-app.get("/api/admin/orders", requireAdmin, async (req, res) => {
+app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
   }
   try {
     const rows = await supabaseOrdersRequest("orders?select=*&order=created_at.desc&limit=500");
+    console.log("[admin] orders_listed", JSON.stringify({ count: (rows || []).length }));
     return res.json({
       success: true,
       orders: (rows || []).map((row) => mapOrder(row, { internal: true }))
     });
-  } catch {
+  } catch (error) {
+    logError("admin_orders_failed", error);
     return res.status(500).json({ success: false, error: "تعذر تحميل الطلبات." });
   }
 });
 
-app.patch("/api/admin/orders/:orderCode", requireAdmin, async (req, res) => {
+app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
   }
@@ -848,13 +1013,21 @@ app.patch("/api/admin/orders/:orderCode", requireAdmin, async (req, res) => {
     if (!Array.isArray(rows) || !rows[0]) {
       return res.status(404).json({ success: false, error: "الطلب غير موجود." });
     }
+    console.log("[admin] order_status_changed", JSON.stringify({ order: rows[0].order_code, status }));
     return res.json({ success: true, order: mapOrder(rows[0]) });
-  } catch {
+  } catch (error) {
+    logError("admin_order_update_failed", error);
     return res.status(500).json({ success: false, error: "تعذر تحديث الطلب." });
   }
 });
 
-app.post("/api/ai", aiRateLimit, async (req, res) => {
+/* =========================
+   ربط Meta — خلف فلاج
+   كل المسارات بترجّع 503 لو SAWWIQ_META_ENABLED مش = 1
+========================= */
+app.use("/api/meta", createMetaRouter(META_CONFIG, { requireAuth }));
+
+app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
   try {
     const message = req.body?.message;
 
@@ -879,11 +1052,7 @@ app.post("/api/ai", aiRateLimit, async (req, res) => {
       });
     }
 
-    console.log("================================");
-    console.log("SAWWIQ AI REQUEST");
-    console.log("Provider: Groq");
-    console.log("Message length:", message.length);
-    console.log("================================");
+    console.log("[ai] request", JSON.stringify({ length: message.length }));
 
     const response = await client.chat.completions.create({
       model: "openai/gpt-oss-120b",
@@ -954,12 +1123,7 @@ app.post("/api/ai", aiRateLimit, async (req, res) => {
       reply: reply
     });
   } catch (error) {
-    console.error("================================");
-    console.error("SAWWIQ AI ERROR");
-    console.error("Message:", error?.message || "غير معروف");
-    console.error("Status:", error?.status || "غير معروف");
-    console.error("Code:", error?.code || "غير معروف");
-    console.error("================================");
+    logError("ai_failed", error);
 
     // رسائل عامة للمستخدم - التفاصيل الداخلية تبقى في اللوج فقط
     let errorMessage = "تعذر تشغيل الذكاء الاصطناعي حاليًا.";
@@ -977,6 +1141,25 @@ app.post("/api/ai", aiRateLimit, async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`SAWWIQ AI running on port ${PORT}`);
+// أي خطأ غير متوقع: بيتسجل منظّف (بدون أسرار ولا روابط) بدل ما يطبع أي حاجة خام
+process.on("unhandledRejection", (reason) => {
+  logError("unhandled_rejection", reason instanceof Error ? reason : new Error(String(reason)));
 });
+process.on("uncaughtException", (error) => {
+  logError("uncaught_exception", error);
+  // الخروج الآمن: Render بيعيد تشغيل الخدمة بدل ما تفضل في حالة غير معروفة
+  process.exit(1);
+});
+
+// بنشتغل بس لما الملف يتنفذ مباشرة (مش لما تستورده الاختبارات)
+const IS_MAIN = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (IS_MAIN) {
+  app.listen(PORT, () => {
+    console.log(`SAWWIQ AI running on port ${PORT}`);
+    const meta = metaHealth(META_CONFIG);
+    console.log("[meta] status", JSON.stringify(meta));
+  });
+}
+
+export default app;
