@@ -194,11 +194,15 @@ export function createMemoryStore() {
       for (const [key, row] of [...states]) if (row.user_id === userId) states.delete(key);
     },
     async putPending(record) { pendings.set(record.ref, { ...record }); },
-    async takePending(ref) {
-      const row = pendings.get(ref) || null;
-      if (row) pendings.delete(ref);
+    // استهلاك ذري مشروط: بيحذف بس لو الـref والمستخدم متطابقين مع بعض
+    async takePendingForUser(ref, userId) {
+      const row = pendings.get(ref);
+      if (!row || String(row.user_id) !== String(userId)) return null;
+      pendings.delete(ref);
       return row;
     },
+    // قراءة بدون حذف (عشان نفرّق بين "مش موجود" و"بتاع حساب تاني")
+    async peekPending(ref) { return pendings.get(ref) || null; },
     async deletePendingsForUser(userId) {
       for (const [key, row] of [...pendings]) if (row.user_id === userId) pendings.delete(key);
     },
@@ -282,11 +286,17 @@ export function createSupabaseStore(cfg, fetchImpl = fetch) {
     async putPending(record) {
       await call(table("meta_oauth_pending"), { method: "POST", body: JSON.stringify(record) });
     },
-    async takePending(ref) {
-      const rows = await call(`${table("meta_oauth_pending")}?ref=eq.${encodeURIComponent(ref)}`, {
-        method: "DELETE",
-        headers: { Prefer: "return=representation" }
-      });
+    // استهلاك ذري مشروط: DELETE … WHERE ref = ? AND user_id = ?
+    // يعني الحذف والتحقق من الملكية في نفس العملية — مفيش نافذة بينهم.
+    async takePendingForUser(ref, userId) {
+      const rows = await call(
+        `${table("meta_oauth_pending")}?ref=eq.${encodeURIComponent(ref)}&user_id=eq.${encodeURIComponent(userId)}`,
+        { method: "DELETE", headers: { Prefer: "return=representation" } }
+      );
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    },
+    async peekPending(ref) {
+      const rows = await call(`${table("meta_oauth_pending")}?ref=eq.${encodeURIComponent(ref)}&select=ref,user_id,expires_at&limit=1`);
       return Array.isArray(rows) && rows[0] ? rows[0] : null;
     },
     async deletePendingsForUser(userId) {
@@ -680,13 +690,16 @@ export function createMetaRouter(cfg, options = {}) {
       return res.status(400).json({ success: false, error: "طلب ربط غير صالح." });
     }
     try {
-      const pending = await store.takePending(ref);
+      // الاستهلاك بيحصل فقط لو الـref تابع لنفس المستخدم، في نفس العملية.
+      // كده محاولة حساب تاني ما بتحرقش الربط على صاحبه.
+      const pending = await store.takePendingForUser(ref, req.user.id);
       if (!pending) {
+        const foreign = await store.peekPending(ref);
+        if (foreign) {
+          log("oauth_complete_wrong_user", { userId: req.user.id });
+          return res.status(403).json({ success: false, error: "هذا الربط مش تابع لحسابك." });
+        }
         return res.status(404).json({ success: false, error: "انتهت صلاحية الربط. ابدأ من جديد." });
-      }
-      if (String(pending.user_id) !== String(req.user.id)) {
-        log("oauth_complete_wrong_user", { userId: req.user.id });
-        return res.status(403).json({ success: false, error: "هذا الربط مش تابع لحسابك." });
       }
       if (!pending.expires_at || Date.now() > Date.parse(pending.expires_at)) {
         return res.status(410).json({ success: false, error: "انتهت صلاحية الربط. ابدأ من جديد." });

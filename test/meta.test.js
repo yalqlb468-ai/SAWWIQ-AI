@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { bootApp, ALLOWED_ORIGIN } from "./support/harness.js";
-import { encryptSecret, decryptSecret, redact } from "../meta.js";
+import { encryptSecret, decryptSecret, redact, createMemoryStore } from "../meta.js";
 
 const APP_ID = "test-app-id";
 const APP_SECRET = "test-app-secret";
@@ -167,7 +167,7 @@ test("الإكمال: صاحب الحساب بيكمّل الربط → connecte
   assert.ok(!app.supabase.table("meta_oauth_pending").some((item) => item.ref === ref));
 });
 
-test("الإكمال: ref تابع لحساب تاني → 403 (منع ربط حساب بالغصب)", async () => {
+test("الإكمال: ref تابع لحساب تاني → 403 من غير ما يحرق الربط على صاحبه", async () => {
   const other = await app.register("other@example.com");
   assert.equal(other.status, 201);
 
@@ -182,13 +182,20 @@ test("الإكمال: ref تابع لحساب تاني → 403 (منع ربط ح
   });
   assert.equal(forbidden.status, 403);
 
-  // والـref اتحرق: مش هيشتغل حتى لصاحبه
-  const retry = await app.api("/api/meta/oauth/complete", {
+  const owner = await app.api("/api/meta/oauth/complete", {
     method: "POST",
     token: state.token,
     body: { ref }
   });
-  assert.equal(retry.status, 404);
+  assert.equal(owner.status, 200, "محاولة حساب تاني ما لازمش تحرق الربط");
+  assert.equal(owner.json.connected, true);
+
+  const replay = await app.api("/api/meta/oauth/complete", {
+    method: "POST",
+    token: state.token,
+    body: { ref }
+  });
+  assert.equal(replay.status, 404);
 });
 
 test("الإكمال: ref مجهول → 404", async () => {
@@ -331,4 +338,41 @@ test("مفيش أي توكن في أي رد من مسارات Meta", async () =>
     const res = await app.api(endpoint, { token: state.token });
     assert.ok(!/long-lived-token|short-lived-token|test-app-secret/i.test(res.text), endpoint);
   }
+});
+
+test("الاستهلاك الذري: الحذف بيتبعت بـref وuser_id في نفس الطلب", async () => {
+  const { state: stateValue } = await startFlow(state.token);
+  const cb = await callback("test-code", stateValue);
+  const ref = locationParams(cb).params.get("ref");
+  const other = await app.register("atomic@example.com");
+
+  await app.api("/api/meta/oauth/complete", {
+    method: "POST",
+    token: other.json.token,
+    body: { ref }
+  });
+
+  const deletes = app.supabase.calls.filter(
+    (call) => call.method === "DELETE" && call.url.includes("/rest/v1/meta_oauth_pending")
+  );
+  assert.ok(deletes.length >= 1, "لازم يكون فيه طلب حذف");
+  const last = deletes.at(-1);
+  assert.ok(last.url.includes(`ref=eq.${ref}`), "الحذف لازم يكون مشروط بالـref");
+  assert.ok(last.url.includes("user_id=eq."), "الحذف لازم يكون مشروط بالـuser_id كمان");
+});
+
+test("مخزن الذاكرة: takePendingForUser ما بيحذفش لو المستخدم مختلف", async () => {
+  const store = createMemoryStore();
+  await store.putPending({
+    ref: "ref-1",
+    user_id: "user-1",
+    expires_at: new Date(Date.now() + 60_000).toISOString()
+  });
+
+  assert.equal(await store.takePendingForUser("ref-1", "user-2"), null);
+  assert.ok(await store.peekPending("ref-1"), "الصف لازم يفضل موجود لصاحبه");
+
+  const taken = await store.takePendingForUser("ref-1", "user-1");
+  assert.equal(taken.user_id, "user-1");
+  assert.equal(await store.peekPending("ref-1"), null, "بعد الاستهلاك بيتشال");
 });
