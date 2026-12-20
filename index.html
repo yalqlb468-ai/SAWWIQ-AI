@@ -4451,6 +4451,39 @@ verifyNote(error.message||"الكود غير صحيح.");
 }
 }
 
+// ===== التعامل مع انتهاء الجلسة =====
+// أي طلب بيتبعت بتوكن ويرجع 401 معناها الجلسة اتلغت (تغيير كلمة مرور من جهاز تاني مثلًا)
+// → بنمسح الجلسة المحلية ونفتح شاشة الدخول بدل ما نعرض رسائل خطأ مبهمة.
+function forceLogout(){
+authToken="";
+currentUser=null;
+userOrders=[];
+localStorage.removeItem("sawwiq_token");
+localStorage.removeItem("sawwiq_user");
+localStorage.removeItem("sawwiq_orders");
+updateAuthUI();
+updateVerifyCard();
+navigate("home");
+openAuthModal("login");
+}
+
+(function installAuthAwareFetch(){
+if(window.__sawwiqFetchInstalled)return;
+window.__sawwiqFetchInstalled=true;
+const originalFetch=window.fetch.bind(window);
+window.fetch=async function(input,init){
+const response=await originalFetch(input,init);
+try{
+const headers=(init&&init.headers)||{};
+const sentToken=Boolean(headers.Authorization||headers.authorization);
+if(response.status===401&&sentToken&&authToken){
+forceLogout();
+}
+}catch(e){}
+return response;
+};
+})();
+
 function initializeApp(){
 
 document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){

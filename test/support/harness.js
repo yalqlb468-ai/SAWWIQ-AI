@@ -9,7 +9,7 @@ import { createMockMail } from "./mock-mail.js";
 
 export const ALLOWED_ORIGIN = "http://127.0.0.1:8080";
 
-export async function bootApp({ meta = false, metaOptions = {}, env = {} } = {}) {
+export async function bootApp({ meta = false, mail: withMail = true, metaOptions = {}, env = {} } = {}) {
   const supabase = await createMockSupabase();
   const metaServer = meta ? await createMockMeta(metaOptions) : null;
   const mail = await createMockMail();
@@ -19,7 +19,8 @@ export async function bootApp({ meta = false, metaOptions = {}, env = {} } = {})
   process.env.SAWWIQ_ADMIN_KEY = "test-admin-key-1234567890";
   process.env.SAWWIQ_SESSION_SECRET = "test-session-secret-0123456789abcdef";
   process.env.SAWWIQ_EXTRA_ORIGINS = ALLOWED_ORIGIN;
-  process.env.SAWWIQ_MAIL_WEBHOOK_URL = mail.url;
+  if (withMail) process.env.SAWWIQ_MAIL_WEBHOOK_URL = mail.url;
+  else delete process.env.SAWWIQ_MAIL_WEBHOOK_URL;
   process.env.SAWWIQ_META_ENABLED = meta ? "1" : "0";
   if (meta) {
     process.env.META_APP_ID = "test-app-id";

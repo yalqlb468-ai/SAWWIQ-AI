@@ -347,6 +347,8 @@ test("استعادة كلمة المرور: كود حقيقي عبر البري�
     body: { email: "a@example.com", password: "NewPass123" }
   });
   assert.equal(login.status, 200);
+  // تغيير كلمة المرور أبطل التوكن القديم، فبنستخدم الجديد في الاختبارات اللي بعده
+  state.userA.token = login.json.token;
 });
 
 test("تأكيد البريد: كود صحيح بيأكد الحساب + إعادة الإرسال بسرعة ممنوعة", async () => {
@@ -432,4 +434,87 @@ test("bootstrap من غير المفتاح: 401", async () => {
     body: { email: "hacker@example.com", password: "Hacker12345" }
   });
   assert.equal(res.status, 401);
+});
+
+test("حساب العمولة صح على كل الباقات (الحد الأدنى والأقصى)", async () => {
+  const packages = [
+    { key: "starter", fee: 20, min: 50, max: 90 },
+    { key: "growth", fee: 15, min: 100, max: 400 },
+    { key: "pro", fee: 10, min: 500, max: 1000 }
+  ];
+  for (const pkg of packages) {
+    for (const budget of [pkg.min, pkg.max]) {
+      const res = await app.api("/api/orders", {
+        method: "POST",
+        token: state.userA.token,
+        body: {
+          activityName: `اختبار ${pkg.key}`,
+          websiteUrl: "https://example.com",
+          budget,
+          country: "LY",
+          packageKey: pkg.key
+        }
+      });
+      assert.equal(res.status, 201, `${pkg.key} بميزانية ${budget}`);
+      const expectedFee = Number((budget * pkg.fee / 100).toFixed(2));
+      assert.equal(res.json.order.fee, expectedFee, `عمولة ${pkg.key} على ${budget}`);
+      assert.equal(res.json.order.payableToSawwiq, expectedFee);
+      assert.equal(res.json.order.totalInternal, undefined);
+    }
+    for (const budget of [pkg.min - 1, pkg.max + 1]) {
+      const bad = await app.api("/api/orders", {
+        method: "POST",
+        token: state.userA.token,
+        body: {
+          activityName: "خارج الحد",
+          websiteUrl: "https://example.com",
+          budget,
+          country: "LY",
+          packageKey: pkg.key
+        }
+      });
+      assert.equal(bad.status, 400, `${pkg.key} بميزانية ${budget} لازم تترفض`);
+    }
+  }
+});
+
+test("حد محاولات كود تأكيد البريد: 5 محاولات وبعدها 429", async () => {
+  const user = await app.register("attempts@example.com");
+  assert.equal(user.status, 201);
+  const token = user.json.token;
+  await app.api("/api/auth/request-verify", { method: "POST", token });
+
+  for (let i = 0; i < 5; i += 1) {
+    const wrong = await app.api("/api/auth/verify-email", {
+      method: "POST",
+      token,
+      body: { code: "000000" }
+    });
+    assert.equal(wrong.status, 400, `محاولة ${i + 1}`);
+  }
+  const blocked = await app.api("/api/auth/verify-email", {
+    method: "POST",
+    token,
+    body: { code: "000000" }
+  });
+  assert.equal(blocked.status, 429);
+});
+
+test("bootstrap: تكرار نفس البريد بيرقّي مش بينشئ حساب جديد", async () => {
+  const again = await app.api("/api/admin/bootstrap", {
+    method: "POST",
+    adminKey: ADMIN_KEY,
+    body: { email: "admin@example.com", password: "AnotherPass123" }
+  });
+  assert.equal(again.status, 200);
+  assert.equal(again.json.created, false);
+});
+
+test("bootstrap: كلمة مرور قصيرة مرفوضة", async () => {
+  const bad = await app.api("/api/admin/bootstrap", {
+    method: "POST",
+    adminKey: ADMIN_KEY,
+    body: { email: "short-admin@example.com", password: "123" }
+  });
+  assert.equal(bad.status, 400);
 });

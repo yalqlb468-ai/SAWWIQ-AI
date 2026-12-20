@@ -82,7 +82,7 @@ SUPABASE_URL=... SUPABASE_SECRET_KEY=... SAWWIQ_ADMIN_KEY=... PORT=3000 node ser
 
 ## الأمان والاختبارات
 
-- `npm test` — 65 اختبارًا (حسابات، طلبات، عزل بيانات، إدارة، مساعد ذكي، ربط Meta) على مخدمات وهمية بالكامل.
+- `npm test` — 81 اختبارًا (حسابات، طلبات، عزل بيانات، إدارة، مساعد ذكي، ربط Meta) على مخدمات وهمية بالكامل.
 - `npm run test:browser` — اختبار متصفح حقيقي على مقاس 390×844 (تسجيل، طلب، لوحة عميل، فحص XSS).
 
 تفاصيل: `docs/SECURITY-REPORT-2026-12-21.md` و`docs/TEST-REPORT-2026-12-21.md` و`docs/RUN-LOCAL.md`.

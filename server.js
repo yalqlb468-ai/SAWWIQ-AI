@@ -1049,6 +1049,10 @@ app.post("/api/admin/bootstrap", adminRateLimit, async (req, res) => {
   if (!SAWWIQ_ADMIN_KEY) {
     return res.status(503).json({ success: false, error: "الإدارة غير مهيأة." });
   }
+  if (!ADMIN_KEY_LEGACY_ENABLED) {
+    // بعد ما المفتاح القديم يتقفل، مفيش إنشاء أدمنز بالمفتاح (مفيش باب خلفي)
+    return res.status(404).json({ success: false, error: "غير متاح." });
+  }
   if (!adminKeyMatches(req.get("x-sawwiq-admin-key") || "")) {
     return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
   }

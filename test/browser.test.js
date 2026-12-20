@@ -185,6 +185,33 @@ test("اختبار متصفح: تسجيل من الواجهة + طلب + لوح�
     assert.ok(xss.text.includes("<img"), "النص بيظهر كنص عادي");
     await page.screenshot({ path: `${SHOTS}/04-xss-check.png`, fullPage: true });
 
+    // ===== إلغاء الجلسة من السيرفر → الواجهة تخرج تلقائيًا =====
+    const request = await app.api("/api/auth/request-reset", {
+      method: "POST",
+      body: { email }
+    });
+    assert.equal(request.status, 200);
+    const resetCode = String(app.mail.messages.at(-1).text).match(/(\d{6})/)?.[1];
+    const reset = await app.api("/api/auth/reset-password", {
+      method: "POST",
+      body: { email, code: resetCode, newPassword: "ChangedPass999" }
+    });
+    assert.equal(reset.status, 200);
+
+    // التوكن القديم بقى ميت → أي طلب بياخد 401 → الواجهة تمسح الجلسة وتفتح الدخول
+    await page.evaluate(() => navigate("dashboard"));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const afterRevoke = await page.evaluate(() => ({
+      token: localStorage.getItem("sawwiq_token"),
+      modalOpen: document.getElementById("authModal")?.classList.contains("show") || false
+    }));
+    assert.equal(afterRevoke.token, null, "الجلسة الملغاة لازم تتمسح من المتصفح");
+    assert.equal(afterRevoke.modalOpen, true, "شاشة الدخول لازم تفتح تلقائيًا");
+    await page.screenshot({ path: `${SHOTS}/05-session-revoked.png` });
+
+    // نقفل شاشة الدخول اللي فتحت تلقائيًا قبل اختبار لوحة الإدارة
+    await page.evaluate(() => closeAuthModal());
+
     // ===== لوحة الإدارة: حساب إداري منفصل =====
     const adminUser = await app.api("/api/admin/bootstrap", {
       method: "POST",
@@ -211,7 +238,7 @@ test("اختبار متصفح: تسجيل من الواجهة + طلب + لوح�
     assert.equal(adminState.cardHidden, true, "بطاقة الدخول بتختفي بعد الدخول");
     assert.ok(adminState.rows.length > 0, "جدول الإدارة بيعرض الطلبات");
     assert.ok(adminState.overflow <= 1, `لوحة الإدارة بدون تمرير أفقي (${adminState.overflow})`);
-    await page.screenshot({ path: `${SHOTS}/05-admin.png`, fullPage: true });
+    await page.screenshot({ path: `${SHOTS}/06-admin.png`, fullPage: true });
 
     assert.deepEqual(pageErrors, [], `مفيش أخطاء JavaScript في الصفحة: ${pageErrors.join(" | ")}`);
     const errorDialogs = dialogs.filter((text) => /تعذر|فشل|خطأ|غير صحيح/.test(text));

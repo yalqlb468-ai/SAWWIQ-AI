@@ -376,3 +376,20 @@ test("مخزن الذاكرة: takePendingForUser ما بيحذفش لو الم�
   assert.equal(taken.user_id, "user-1");
   assert.equal(await store.peekPending("ref-1"), null, "بعد الاستهلاك بيتشال");
 });
+
+test("الإكمال: ربط معلّق منتهي → 410", async () => {
+  const { state: stateValue } = await startFlow(state.token);
+  const cb = await callback("test-code", stateValue);
+  const ref = locationParams(cb).params.get("ref");
+
+  const rows = app.supabase.table("meta_oauth_pending");
+  const row = rows.find((item) => item.ref === ref);
+  row.expires_at = new Date(Date.now() - 60_000).toISOString();
+
+  const res = await app.api("/api/meta/oauth/complete", {
+    method: "POST",
+    token: state.token,
+    body: { ref }
+  });
+  assert.equal(res.status, 410);
+});
