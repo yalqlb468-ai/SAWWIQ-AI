@@ -1708,6 +1708,17 @@ onclick="logout()"
 
 </div>
 
+<div class="card" id="verifyCard" style="display:none;margin-bottom:20px">
+<h3>✉️ تأكيد البريد الإلكتروني</h3>
+<p>أكد بريدك عشان تقدر تعمل طلبات، وتقدر تستعيد كلمة المرور بأمان لو نسيتها.</p>
+<button class="btn btn-primary" id="verifySendButton" onclick="sendVerifyCode()">أرسل كود التأكيد</button>
+<div id="verifyForm" style="display:none;margin-top:10px">
+<input id="verifyCodeInput" inputmode="numeric" maxlength="6" placeholder="اكتب الكود المكوّن من 6 أرقام" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<button class="btn btn-success" style="width:100%" onclick="submitVerifyCode()">تأكيد البريد</button>
+</div>
+<div class="meta-note" id="verifyNote"></div>
+</div>
+
 <div class="section-title">
 <h2>سجل الحملات</h2>
 </div>
@@ -1895,20 +1906,26 @@ onchange="renderAdmin()"
 style="display:flex;align-items:end"
 >
 
-<button
-class="btn btn-danger"
-style="width:100%"
-onclick="clearAllOrders()"
->
 
-مسح بيانات الاختبار
-
-</button>
 
 </div>
 
 </div>
 
+</div>
+
+<div class="card" id="adminLoginCard" style="display:none;margin-bottom:20px">
+<h3>🔐 دخول الإدارة</h3>
+<p>الدخول بحساب إداري (بريد وكلمة مرور). مش بنطلب كلمة مرور أي عميل.</p>
+<input id="adminEmailInput" type="email" autocomplete="username" placeholder="بريد الإدارة" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<button class="btn btn-primary" style="width:100%" onclick="loginAdmin()">دخول</button>
+<details style="margin-top:12px">
+<summary style="cursor:pointer;color:#94a3b8">أو استخدم مفتاح الإدارة (انتقال مؤقت)</summary>
+<input id="adminKeyInput" type="password" autocomplete="off" placeholder="مفتاح الإدارة" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin:8px 0">
+<button class="btn" style="width:100%" onclick="loginAdminWithKey()">دخول بالمفتاح</button>
+</details>
+<div class="meta-note" id="adminNote"></div>
 </div>
 
 <div class="table-wrap">
@@ -2488,14 +2505,14 @@ throw new Error((data && data.error) || "تعذر إتمام العملية.");
 
 authToken = data.token;
 
-currentUser = {
+currentUser = Object.assign({}, data.user, {
 id:data.user.id,
 userId:data.user.id,
 name:data.user.name,
 email:data.user.email,
 phone:data.user.phone,
 country:data.user.country
-};
+});
 
 localStorage.setItem("sawwiq_token", authToken);
 localStorage.setItem("sawwiq_user", JSON.stringify(currentUser));
@@ -2505,6 +2522,7 @@ document.getElementById("authPassword2Input").value = "";
 
 closeAuthModal();
 updateAuthUI();
+updateVerifyCard();
 
 alert(authMode === "register" ? "تم إنشاء الحساب بنجاح ✅" : "تم تسجيل الدخول ✅");
 
@@ -3178,6 +3196,8 @@ if(!currentUser){
 
 document.getElementById("dashboardWelcome").textContent = "يرجى تسجيل الدخول أولًا.";
 
+updateVerifyCard();
+
 document.getElementById("profileInfo").innerHTML = `
 <div class="empty">
 قم بتسجيل الدخول أو إنشاء حساب لعرض بياناتك.
@@ -3373,22 +3393,88 @@ ${escapeHTML(o.status)}
 
 let adminAccessKey="";
 
-async function openAdmin(){
-const code=prompt("أدخل مفتاح الإدارة الآمن:");
-if(!code)return;
-try{
-const response=await fetch(API_BASE + "/api/admin/orders",{
-headers:{"x-sawwiq-admin-key":code}
-});
+function isAdminSession(){
+return Boolean(authToken && currentUser && currentUser.role==="admin");
+}
+
+function adminHeaders(){
+if(isAdminSession())return {"Content-Type":"application/json","Authorization":"Bearer "+authToken};
+return {"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey};
+}
+
+async function loadAdminOrders(){
+const response=await fetch(API_BASE + "/api/admin/orders",{headers:adminHeaders()});
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر التحقق من الإدارة.");
-adminAccessKey=code;
 userOrders=Array.isArray(data.orders)?data.orders:[];
+return data.orders;
+}
+
+function adminNote(text){
+var note=document.getElementById("adminNote");
+if(!note)return;
+note.style.display="block";
+note.textContent=text;
+}
+
+async function openAdmin(){
+const card=document.getElementById("adminLoginCard");
+if(isAdminSession()){
+try{
+await loadAdminOrders();
+if(card)card.style.display="none";
 navigate("admin");
+renderAdmin();
+return;
+}catch(error){
+adminNote(error.message||"تعذر فتح لوحة الإدارة.");
+}
+}
+if(card)card.style.display="block";
+navigate("admin");
+}
+
+async function loginAdmin(){
+const email=String(document.getElementById("adminEmailInput")?.value||"").trim();
+const password=String(document.getElementById("adminPasswordInput")?.value||"");
+if(!email||!password){adminNote("اكتب البريد وكلمة المرور.");return;}
+try{
+const response=await fetch(API_BASE + "/api/auth/login",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({email:email,password:password})
+});
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success)throw new Error((data&&data.error)||"بيانات الدخول غير صحيحة.");
+if(!data.user||data.user.role!=="admin")throw new Error("هذا الحساب مش حساب إدارة.");
+authToken=data.token;
+currentUser=data.user;
+localStorage.setItem("sawwiq_token",authToken);
+localStorage.setItem("sawwiq_user",JSON.stringify(currentUser));
+await loadAdminOrders();
+const card=document.getElementById("adminLoginCard");
+if(card)card.style.display="none";
+renderAdmin();
+}catch(error){
+adminNote(error.message||"تعذر الدخول.");
+}
+}
+
+async function loginAdminWithKey(){
+const key=String(document.getElementById("adminKeyInput")?.value||"");
+if(!key){adminNote("اكتب مفتاح الإدارة.");return;}
+try{
+const response=await fetch(API_BASE + "/api/admin/orders",{headers:{"x-sawwiq-admin-key":key}});
+const data=await response.json().catch(()=>null);
+if(!response.ok||!data?.success)throw new Error((data&&data.error)||"مفتاح الإدارة غير صحيح.");
+adminAccessKey=key;
+userOrders=Array.isArray(data.orders)?data.orders:[];
+const card=document.getElementById("adminLoginCard");
+if(card)card.style.display="none";
 renderAdmin();
 }catch(error){
 adminAccessKey="";
-alert(error.message||"تعذر فتح لوحة الإدارة.");
+adminNote(error.message||"تعذر الدخول.");
 }
 }
 
@@ -3498,6 +3584,12 @@ return `
 
 <td>
 ${escapeHTML(o.customer)}
+<div style="font-size:11px;color:#94a3b8;direction:ltr;text-align:right;margin-top:4px">
+${escapeHTML(o.email||"")}
+</div>
+<div style="font-size:11px;color:#94a3b8;direction:ltr;text-align:right">
+${escapeHTML(o.phone||"")}
+</div>
 </td>
 
 <td>
@@ -3599,13 +3691,13 @@ ${o.status === "تم الانتهاء 🎉" ? "selected" : ""}
 
 async function changeOrderStatus(orderId,newStatus){
 if(!newStatus)return;
-if(!adminAccessKey){alert("جلسة الإدارة انتهت. افتح لوحة الإدارة مجددًا.");return;}
+if(!adminAccessKey && !isAdminSession()){alert("جلسة الإدارة انتهت. افتح لوحة الإدارة مجددًا.");return;}
 const order=userOrders.find(o=>String(o.id)===String(orderId));
 if(!order)return;
 try{
 const response=await fetch(API_BASE + "/api/admin/orders/"+encodeURIComponent(order.id),{
 method:"PATCH",
-headers:{"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey},
+headers:adminHeaders(),
 body:JSON.stringify({status:newStatus})
 });
 const data=await response.json().catch(()=>null);
@@ -4299,6 +4391,66 @@ refreshMetaStatus();
 metaNote("ما اكتملش الربط. جرّب تاني.");
 }
 });
+// ===== تأكيد البريد الإلكتروني =====
+function verifyNote(text){
+var note=document.getElementById("verifyNote");
+if(!note)return;
+note.style.display="block";
+note.textContent=text;
+}
+
+function updateVerifyCard(){
+var card=document.getElementById("verifyCard");
+if(!card)return;
+var needed=Boolean(currentUser&&currentUser.verifyRequired&&!currentUser.emailVerified);
+card.style.display=needed?"block":"none";
+}
+
+async function sendVerifyCode(){
+if(!authToken)return;
+try{
+var response=await fetch(API_BASE+"/api/auth/request-verify",{
+method:"POST",
+headers:{"Authorization":"Bearer "+authToken}
+});
+var data=await response.json().catch(function(){return null;});
+if(!response.ok||!data||!data.success)throw new Error((data&&data.error)||"تعذر إرسال الكود.");
+var form=document.getElementById("verifyForm");
+if(form)form.style.display="block";
+verifyNote("بعتنالك كود على بريدك. اكتبه هنا.");
+}catch(error){
+verifyNote(error.message||"تعذر إرسال الكود.");
+}
+}
+
+async function submitVerifyCode(){
+var input=document.getElementById("verifyCodeInput");
+var code=String(input&&input.value||"").trim();
+if(!/^[0-9]{6}$/.test(code)){
+verifyNote("اكتب الكود المكوّن من 6 أرقام.");
+return;
+}
+try{
+var response=await fetch(API_BASE+"/api/auth/verify-email",{
+method:"POST",
+headers:{"Content-Type":"application/json","Authorization":"Bearer "+authToken},
+body:JSON.stringify({code:code})
+});
+var data=await response.json().catch(function(){return null;});
+if(!response.ok||!data||!data.success)throw new Error((data&&data.error)||"الكود غير صحيح.");
+if(currentUser){
+currentUser.emailVerified=true;
+localStorage.setItem("sawwiq_user",JSON.stringify(currentUser));
+}
+var form=document.getElementById("verifyForm");
+if(form)form.style.display="none";
+verifyNote("تم تأكيد بريدك بنجاح ✅");
+setTimeout(updateVerifyCard,800);
+}catch(error){
+verifyNote(error.message||"الكود غير صحيح.");
+}
+}
+
 function initializeApp(){
 
 document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){

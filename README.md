@@ -82,11 +82,14 @@ SUPABASE_URL=... SUPABASE_SECRET_KEY=... SAWWIQ_ADMIN_KEY=... PORT=3000 node ser
 
 ## الأمان والاختبارات
 
-- `npm test` — 59 اختبارًا (حسابات، طلبات، عزل بيانات، إدارة، مساعد ذكي، ربط Meta) على مخدمات وهمية بالكامل.
+- `npm test` — 65 اختبارًا (حسابات، طلبات، عزل بيانات، إدارة، مساعد ذكي، ربط Meta) على مخدمات وهمية بالكامل.
 - `npm run test:browser` — اختبار متصفح حقيقي على مقاس 390×844 (تسجيل، طلب، لوحة عميل، فحص XSS).
 
 تفاصيل: `docs/SECURITY-REPORT-2026-12-21.md` و`docs/TEST-REPORT-2026-12-21.md` و`docs/RUN-LOCAL.md`.
-خطة تدوير مفتاح Supabase: `docs/ROTATION-SUPABASE-KEY.md`.
+خطة تدوير مفتاح Supabase: `docs/ROTATION-SUPABASE-KEY.md` و`docs/ROTATION-PLAN-2026-12-21.md`.
+ليه محتاجين الـmigration: `docs/MIGRATION-WHY.md`.
+مراجعة الجولة الثانية (بريد، جلسات، إدارة، رحلة العميل، API): `docs/REVIEW-ROUND2-2026-12-21.md`.
+خطة النشر والاسترجاع: `docs/DEPLOY-ROLLBACK-PLAN.md`.
 
 ### ملفات إضافية
 
@@ -96,6 +99,7 @@ SUPABASE_URL=... SUPABASE_SECRET_KEY=... SAWWIQ_ADMIN_KEY=... PORT=3000 node ser
 | `meta-schema.sql` | جداول ربط Meta (للتركيب من الصفر) |
 | `migrations/` | migration تقوية Meta + ملف rollback |
 | `test/` | الاختبارات الآلية والمخدمات الوهمية |
+| `docs/ORDER-DATA-CHECK.sql` | استعلامات فحص الطلبات التجريبية (للمراجعة فقط) |
 | `docs/` | التقارير وخطوات التشغيل والتدوير |
 
 ## الرجوع لنسخة سابقة

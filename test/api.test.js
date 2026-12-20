@@ -12,6 +12,17 @@ test.after(async () => { await app.close(); });
 const ADMIN_KEY = "test-admin-key-1234567890";
 const state = { userA: null, userB: null, orderA: null, orderB: null };
 
+// تأكيد بريد حساب بكود حقيقي من البريد الوهمي
+async function verifyEmail(token) {
+  const request = await app.api("/api/auth/request-verify", { method: "POST", token });
+  assert.equal(request.status, 200, "طلب كود التأكيد");
+  const code = String(app.mail.messages.at(-1).text).match(/(\d{6})/)?.[1];
+  assert.ok(code, "لازم كود 6 أرقام");
+  const verified = await app.api("/api/auth/verify-email", { method: "POST", token, body: { code } });
+  assert.equal(verified.status, 200, "تأكيد البريد");
+  return verified.json;
+}
+
 test("الصحة: كل الأنظمة مضبوطة وMeta مقفولة", async () => {
   const res = await app.api("/api/health");
   assert.equal(res.status, 200);
@@ -33,6 +44,41 @@ test("تسجيل حساب جديد: 201 + توكن + بيانات صحيحة", a
   assert.ok(!JSON.stringify(res.json).includes("Test12345"));
   assert.ok(!/password/i.test(res.text));
   state.userA = res.json;
+});
+
+test("إنشاء طلب قبل تأكيد البريد: 403 (الحسابات الجديدة لازم تأكد بريدها)", async () => {
+  const res = await app.api("/api/orders", {
+    method: "POST",
+    token: state.userA.token,
+    body: {
+      activityName: "متجر تجريبي",
+      websiteUrl: "https://example.com",
+      budget: 60,
+      country: "LY",
+      packageKey: "starter"
+    }
+  });
+  assert.equal(res.status, 403);
+  assert.equal(res.json.code, "email_not_verified");
+});
+
+test("تأكيد البريد بكود حقيقي بيفتح إنشاء الطلبات", async () => {
+  await app.api("/api/auth/request-verify", { method: "POST", token: state.userA.token });
+  const wrong = await app.api("/api/auth/verify-email", {
+    method: "POST",
+    token: state.userA.token,
+    body: { code: "000000" }
+  });
+  assert.equal(wrong.status, 400);
+
+  const code = String(app.mail.messages.at(-1).text).match(/(\d{6})/)?.[1];
+  const ok = await app.api("/api/auth/verify-email", {
+    method: "POST",
+    token: state.userA.token,
+    body: { code }
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.user.emailVerified, true);
 });
 
 test("تسجيل بنفس البريد: 409", async () => {
@@ -132,6 +178,7 @@ test("عزل البيانات: كل حساب بيشوف طلباته بس", asyn
   const b = await app.register("b@example.com");
   assert.equal(b.status, 201);
   state.userB = b.json;
+  await verifyEmail(state.userB.token);
 
   const created = await app.api("/api/orders", {
     method: "POST",
@@ -302,21 +349,87 @@ test("استعادة كلمة المرور: كود حقيقي عبر البري�
   assert.equal(login.status, 200);
 });
 
-test("تأكيد البريد: كود صحيح بيأكد الحساب", async () => {
-  const request = await app.api("/api/auth/request-verify", {
+test("تأكيد البريد: كود صحيح بيأكد الحساب + إعادة الإرسال بسرعة ممنوعة", async () => {
+  const fresh = await app.register("verify2@example.com");
+  assert.equal(fresh.status, 201);
+
+  const result = await verifyEmail(fresh.json.token);
+  assert.equal(result.user.emailVerified, true);
+
+  const again = await app.api("/api/auth/request-verify", { method: "POST", token: fresh.json.token });
+  assert.equal(again.status, 429);
+});
+
+test("إلغاء الجلسات القديمة عند تغيير كلمة المرور", async () => {
+  const user = await app.register("revoke@example.com", "OldPass123");
+  assert.equal(user.status, 201);
+  const oldToken = user.json.token;
+
+  const before = await app.api("/api/auth/me", { token: oldToken });
+  assert.equal(before.status, 200);
+
+  const request = await app.api("/api/auth/request-reset", {
     method: "POST",
-    token: state.userB.token
+    body: { email: "revoke@example.com" }
   });
   assert.equal(request.status, 200);
-  const mail = app.mail.messages.at(-1);
-  const code = String(mail.text).match(/(\d{6})/)?.[1];
-  assert.ok(code);
-
-  const ok = await app.api("/api/auth/verify-email", {
+  const code = String(app.mail.messages.at(-1).text).match(/(\d{6})/)?.[1];
+  const reset = await app.api("/api/auth/reset-password", {
     method: "POST",
-    token: state.userB.token,
-    body: { code }
+    body: { email: "revoke@example.com", code, newPassword: "NewPass456" }
   });
-  assert.equal(ok.status, 200);
-  assert.equal(ok.json.user.emailVerified, true);
+  assert.equal(reset.status, 200);
+
+  const after = await app.api("/api/auth/me", { token: oldToken });
+  assert.equal(after.status, 401);
+
+  const login = await app.api("/api/auth/login", {
+    method: "POST",
+    body: { email: "revoke@example.com", password: "NewPass456" }
+  });
+  assert.equal(login.status, 200);
+  const fresh = await app.api("/api/auth/me", { token: login.json.token });
+  assert.equal(fresh.status, 200);
+});
+
+test("حساب إداري منفصل: إنشاء أول أدمن بالمفتاح ثم دخول ووصول للطلبات", async () => {
+  const created = await app.api("/api/admin/bootstrap", {
+    method: "POST",
+    adminKey: ADMIN_KEY,
+    body: { email: "admin@example.com", password: "AdminPass123", name: "مدير" }
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.created, true);
+
+  const login = await app.api("/api/auth/login", {
+    method: "POST",
+    body: { email: "admin@example.com", password: "AdminPass123" }
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.json.user.role, "admin");
+
+  const orders = await app.api("/api/admin/orders", { token: login.json.token });
+  assert.equal(orders.status, 200);
+  assert.ok(orders.json.orders.length >= 1);
+
+  const patch = await app.api(`/api/admin/orders/${state.orderA.id}`, {
+    method: "PATCH",
+    token: login.json.token,
+    body: { status: "جاري التنفيذ 🚀" }
+  });
+  assert.equal(patch.status, 200);
+  assert.equal(patch.json.order.status, "جاري التنفيذ 🚀");
+});
+
+test("حساب عميل عادي مش قادر يدخل مسارات الإدارة", async () => {
+  const res = await app.api("/api/admin/orders", { token: state.userB.token });
+  assert.equal(res.status, 401);
+});
+
+test("bootstrap من غير المفتاح: 401", async () => {
+  const res = await app.api("/api/admin/bootstrap", {
+    method: "POST",
+    body: { email: "hacker@example.com", password: "Hacker12345" }
+  });
+  assert.equal(res.status, 401);
 });

@@ -282,9 +282,9 @@ function verifyPassword(password, stored) {
   }
 }
 
-function signToken(userId) {
+function signToken(userId, epoch = 0) {
   const payload = Buffer.from(
-    JSON.stringify({ sub: userId, exp: Date.now() + SESSION_TTL_MS })
+    JSON.stringify({ sub: userId, exp: Date.now() + SESSION_TTL_MS, ver: Number(epoch) || 0 })
   ).toString("base64url");
   const sig = createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
   return `${payload}.${sig}`;
@@ -479,7 +479,11 @@ function mapAuthUser(user) {
     email: user.email || "",
     phone: String(meta.phone || ""),
     country: String(meta.country || ""),
-    emailVerified: Boolean(user.email_confirmed_at || user.confirmed_at),
+    // التحقق الفعلي عندنا (كود على البريد) مش مجرد علامة Supabase،
+    // لأن التسجيل بيأكد الحساب تلقائيًا عند Supabase.
+    emailVerified: Boolean(meta.email_verified_by_app),
+    verifyRequired: Boolean(meta.verify_required),
+    role: String(meta.sawwiq_role || "customer"),
     createdAt: user.created_at
   };
 }
@@ -521,6 +525,13 @@ async function requireAuth(req, res, next) {
     if (!user) {
       return res.status(401).json({ success: false, error: "الحساب غير موجود." });
     }
+    // الجلسة بتبطل لو نسخة الجلسة في التوكن أقدم من نسخة الحساب
+    // (بترتفع مع كل تغيير لكلمة المرور).
+    const sessionEpoch = Number(session.ver || 0);
+    const userEpoch = Number((user.user_metadata && user.user_metadata.session_epoch) || 0);
+    if (sessionEpoch !== userEpoch) {
+      return res.status(401).json({ success: false, error: "انتهت الجلسة. سجّل الدخول من جديد." });
+    }
     req.authUser = user;
     req.user = mapAuthUser(user);
     return next();
@@ -557,7 +568,7 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
       email,
       password,
       email_confirm: true,
-      user_metadata: { name, phone, country }
+      user_metadata: { name, phone, country, session_epoch: 0, verify_required: true }
     });
 
     if (!ok || !data?.id) {
@@ -577,7 +588,7 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      token: signToken(data.id),
+      token: signToken(data.id, (data.user_metadata && data.user_metadata.session_epoch) || 0),
       user: mapAuthUser(data)
     });
   } catch (error) {
@@ -610,7 +621,7 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
 
     return res.json({
       success: true,
-      token: signToken(user.id),
+      token: signToken(user.id, (user.user_metadata && user.user_metadata.session_epoch) || 0),
       user: mapAuthUser(user)
     });
   } catch (error) {
@@ -637,6 +648,16 @@ app.get("/api/my/orders", requireAuth, async (req, res) => {
 app.post("/api/orders", orderRateLimit, requireAuth, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
+  }
+
+  // الحسابات الجديدة لازم تأكد بريدها الأول — بشرط إن البريد مضبوط فعلًا،
+  // وإلا كان أي عميل جديد هيتقفل من غير ما يقدر يأكد.
+  if (req.user.verifyRequired && !req.user.emailVerified && mailConfigured()) {
+    return res.status(403).json({
+      success: false,
+      code: "email_not_verified",
+      error: "أكد بريدك الإلكتروني الأول عشان تقدر تعمل طلب."
+    });
   }
 
   try {
@@ -730,6 +751,7 @@ const MAIL_WEBHOOK_TOKEN = (process.env.SAWWIQ_MAIL_WEBHOOK_TOKEN || "").trim();
 const MAIL_FROM = (process.env.SAWWIQ_MAIL_FROM || "SAWWIQ <no-reply@example.com>").trim();
 const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_RESET_ATTEMPTS = 5;
+const MAX_VERIFY_ATTEMPTS = 5;
 
 function mailConfigured() {
   return Boolean(MAIL_WEBHOOK_URL);
@@ -792,10 +814,17 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
     });
   }
   try {
+    const meta = req.authUser.user_metadata || {};
+    const sentAt = meta.verify_sent_at ? Date.parse(meta.verify_sent_at) : 0;
+    if (sentAt && Date.now() - sentAt < 60 * 1000) {
+      return res.status(429).json({ success: false, error: "استنى دقيقة قبل ما تطلب كود جديد." });
+    }
     const code = makeCode();
     await patchAuthMetadata(req.authUser, {
       verify_code_hash: hashCode(code),
-      verify_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString()
+      verify_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString(),
+      verify_sent_at: new Date().toISOString(),
+      verify_attempts: 0
     });
     await sendMail(
       req.user.email,
@@ -816,7 +845,11 @@ app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
     if (!meta.verify_code_hash || !expires || Date.now() > expires) {
       return res.status(400).json({ success: false, error: "الكود منتهي. اطلب كود جديد." });
     }
+    if (Number(meta.verify_attempts || 0) >= MAX_VERIFY_ATTEMPTS) {
+      return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد." });
+    }
     if (!codeMatches(code, meta.verify_code_hash)) {
+      await patchAuthMetadata(req.authUser, { verify_attempts: Number(meta.verify_attempts || 0) + 1 });
       return res.status(400).json({ success: false, error: "الكود غير صحيح." });
     }
     await patchAuthMetadata(req.authUser, {
@@ -899,7 +932,17 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
     const { ok } = await supabaseAuthRequest(
       `admin/users/${encodeURIComponent(user.id)}`,
       "PUT",
-      { password: newPassword, user_metadata: { ...(user.user_metadata || {}), reset_code_hash: null, reset_code_expires: null, reset_attempts: 0 } }
+      {
+        password: newPassword,
+        user_metadata: {
+          ...(user.user_metadata || {}),
+          reset_code_hash: null,
+          reset_code_expires: null,
+          reset_attempts: 0,
+          // رفع نسخة الجلسة = كل التوكنات القديمة بتبقى غير صالحة
+          session_epoch: Number((user.user_metadata || {}).session_epoch || 0) + 1
+        }
+      }
     );
     if (!ok) {
       return res.status(500).json({ success: false, error: "تعذر تغيير كلمة المرور حاليًا." });
@@ -945,7 +988,20 @@ setInterval(() => {
   }
 }, 10 * MINUTE_MS).unref?.();
 
-function requireAdmin(req, res, next) {
+// المفتاح المشترك بقى للتوافق خلال فترة الانتقال فقط.
+// لو SAWWIQ_ADMIN_KEY_LEGACY=0، الإدارة بتشتغل بحسابات إدارية بس.
+const ADMIN_KEY_LEGACY_ENABLED = process.env.SAWWIQ_ADMIN_KEY_LEGACY !== "0";
+
+function adminKeyMatches(supplied) {
+  if (!SAWWIQ_ADMIN_KEY || !supplied) return false;
+  const expected = Buffer.from(SAWWIQ_ADMIN_KEY);
+  const given = Buffer.from(supplied);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+// الإدارة بقت بحساب إداري حقيقي (session token + role=admin)،
+// والمفتاح القديم لسه شغال مؤقتًا لحد ما كل الأدمنز يتحولوا.
+async function requireAdmin(req, res, next) {
   res.set("Cache-Control", "no-store");
   const ip = req.ip || "unknown";
   const now = Date.now();
@@ -959,25 +1015,82 @@ function requireAdmin(req, res, next) {
     return res.status(429).json({ success: false, error: "محاولات إدارة كثيرة. حاول بعد 15 دقيقة." });
   }
 
-  const supplied = req.get("x-sawwiq-admin-key") || "";
-  const ok = Boolean(SAWWIQ_ADMIN_KEY) && Boolean(supplied) && (() => {
-    const expectedBuffer = Buffer.from(SAWWIQ_ADMIN_KEY);
-    const suppliedBuffer = Buffer.from(supplied);
-    return (
-      expectedBuffer.length === suppliedBuffer.length &&
-      timingSafeEqual(expectedBuffer, suppliedBuffer)
-    );
-  })();
-
-  if (!ok) {
-    record.count += 1;
-    adminFailures.set(ip, record);
-    return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
+  const header = req.get("authorization") || "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  const session = token ? readToken(token) : null;
+  if (session && session.sub) {
+    try {
+      const user = await fetchAuthUser(session.sub);
+      const meta = (user && user.user_metadata) || {};
+      const epochOk = Number(session.ver || 0) === Number(meta.session_epoch || 0);
+      if (user && epochOk && String(meta.sawwiq_role || "") === "admin") {
+        req.adminUser = mapAuthUser(user);
+        adminFailures.delete(ip);
+        console.log("[admin] session_auth", JSON.stringify({ admin: String(user.id).slice(0, 8) }));
+        return next();
+      }
+    } catch { /* نكمل للمفتاح */ }
   }
 
-  adminFailures.delete(ip);
-  next();
+  if (ADMIN_KEY_LEGACY_ENABLED && adminKeyMatches(req.get("x-sawwiq-admin-key") || "")) {
+    req.adminUser = { id: "legacy-admin-key", role: "admin", name: "مفتاح الإدارة" };
+    adminFailures.delete(ip);
+    return next();
+  }
+
+  record.count += 1;
+  adminFailures.set(ip, record);
+  return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
 }
+
+// إنشاء/ترقية أول حساب إداري. محمي بمفتاح الإدارة القديم (خطوة انتقال واحدة).
+app.post("/api/admin/bootstrap", adminRateLimit, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!SAWWIQ_ADMIN_KEY) {
+    return res.status(503).json({ success: false, error: "الإدارة غير مهيأة." });
+  }
+  if (!adminKeyMatches(req.get("x-sawwiq-admin-key") || "")) {
+    return res.status(401).json({ success: false, error: "غير مصرح بالدخول إلى الإدارة." });
+  }
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  const name = String(req.body?.name || "مدير سَوِّق").trim().slice(0, 100);
+  if (!EMAIL_RE.test(email) || password.length < 8 || password.length > 200) {
+    return res.status(400).json({ success: false, error: "راجع البريد وكلمة المرور (8 أحرف على الأقل)." });
+  }
+  try {
+    const existing = await findAuthUserByEmail(email);
+    if (existing) {
+      await patchAuthMetadata(existing, {
+        sawwiq_role: "admin",
+        email_verified_by_app: true,
+        session_epoch: Number((existing.user_metadata || {}).session_epoch || 0) + 1
+      });
+      console.log("[admin] bootstrap_promoted", JSON.stringify({ userId: String(existing.id).slice(0, 8) }));
+      return res.json({ success: true, created: false, userId: existing.id });
+    }
+    const { ok, data } = await supabaseAuthRequest("admin/users", "POST", {
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        name,
+        sawwiq_role: "admin",
+        email_verified_by_app: true,
+        session_epoch: 0,
+        verify_required: false
+      }
+    });
+    if (!ok || !data?.id) {
+      return res.status(400).json({ success: false, error: "تعذر إنشاء حساب الإدارة." });
+    }
+    console.log("[admin] bootstrap_created", JSON.stringify({ userId: String(data.id).slice(0, 8) }));
+    return res.status(201).json({ success: true, created: true, userId: data.id });
+  } catch (error) {
+    logError("admin_bootstrap_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر إنشاء حساب الإدارة حاليًا." });
+  }
+});
 
 app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
   if (!orderStoreReady()) {

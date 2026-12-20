@@ -103,6 +103,20 @@ test("اختبار متصفح: تسجيل من الواجهة + طلب + لوح�
     }));
     assert.equal(afterRegister.hasToken, true, "لازم توكن جلسة بعد التسجيل");
 
+    // بطاقة تأكيد البريد لازم تظهر لحساب جديد
+    const verifyVisible = await page.$eval("#verifyCard", (el) => getComputedStyle(el).display !== "none");
+    assert.equal(verifyVisible, true, "بطاقة تأكيد البريد لازم تظهر");
+
+    await page.click("#verifySendButton");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const mailCode = String(app.mail.messages.at(-1).text).match(/(\d{6})/)?.[1];
+    assert.ok(mailCode, "لازم كود في البريد");
+    await page.type("#verifyCodeInput", mailCode);
+    await page.click("#verifyForm button");
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const verifyHidden = await page.$eval("#verifyCard", (el) => getComputedStyle(el).display === "none");
+    assert.equal(verifyHidden, true, "البطاقة بتختفي بعد التأكيد");
+
     // إنشاء طلب من الواجهة
     await page.evaluate(() => navigate("campaign"));
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -170,6 +184,34 @@ test("اختبار متصفح: تسجيل من الواجهة + طلب + لوح�
     assert.equal(xss.imgs, 0, "مفيش عنصر HTML متزرع من بيانات الطلب");
     assert.ok(xss.text.includes("<img"), "النص بيظهر كنص عادي");
     await page.screenshot({ path: `${SHOTS}/04-xss-check.png`, fullPage: true });
+
+    // ===== لوحة الإدارة: حساب إداري منفصل =====
+    const adminUser = await app.api("/api/admin/bootstrap", {
+      method: "POST",
+      adminKey: "test-admin-key-1234567890",
+      body: { email: "admin-ui@example.com", password: "AdminPass123", name: "مدير" }
+    });
+    assert.equal(adminUser.status, 201);
+
+    await page.evaluate(() => { window.location.hash = "#admin"; });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const loginCardVisible = await page.$eval("#adminLoginCard", (el) => getComputedStyle(el).display !== "none");
+    assert.equal(loginCardVisible, true, "بطاقة دخول الإدارة لازم تظهر");
+
+    await page.type("#adminEmailInput", "admin-ui@example.com");
+    await page.type("#adminPasswordInput", "AdminPass123");
+    await page.click("#adminLoginCard button.btn-primary");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+
+    const adminState = await page.evaluate(() => ({
+      cardHidden: getComputedStyle(document.getElementById("adminLoginCard")).display === "none",
+      rows: document.getElementById("adminTable")?.innerText.replace(/\s+/g, " ").slice(0, 200) || "",
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+    }));
+    assert.equal(adminState.cardHidden, true, "بطاقة الدخول بتختفي بعد الدخول");
+    assert.ok(adminState.rows.length > 0, "جدول الإدارة بيعرض الطلبات");
+    assert.ok(adminState.overflow <= 1, `لوحة الإدارة بدون تمرير أفقي (${adminState.overflow})`);
+    await page.screenshot({ path: `${SHOTS}/05-admin.png`, fullPage: true });
 
     assert.deepEqual(pageErrors, [], `مفيش أخطاء JavaScript في الصفحة: ${pageErrors.join(" | ")}`);
     const errorDialogs = dialogs.filter((text) => /تعذر|فشل|خطأ|غير صحيح/.test(text));
