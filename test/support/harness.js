@@ -9,8 +9,8 @@ import { createMockMail } from "./mock-mail.js";
 
 export const ALLOWED_ORIGIN = "http://127.0.0.1:8080";
 
-export async function bootApp({ meta = false, mail: withMail = true, metaOptions = {}, env = {} } = {}) {
-  const supabase = await createMockSupabase();
+export async function bootApp({ meta = false, mail: withMail = true, metaOptions = {}, supabaseOptions = {}, env = {} } = {}) {
+  const supabase = await createMockSupabase(supabaseOptions);
   const metaServer = meta ? await createMockMeta(metaOptions) : null;
   const mail = await createMockMail();
 

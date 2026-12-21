@@ -4392,6 +4392,19 @@ metaNote("ما اكتملش الربط. جرّب تاني.");
 }
 });
 // ===== تأكيد البريد الإلكتروني =====
+// هل خدمة البريد مضبوطة على السيرفر؟ لو لأ، بنخفي بطاقة التأكيد
+// (بطاقة بتطلب كود مش هيوصل = لبس على العميل).
+let mailConfigured = null;
+
+async function refreshMailStatus(){
+try{
+const response = await fetch(API_BASE + "/api/auth/mail-status");
+const data = await response.json().catch(function(){return null;});
+if(data && typeof data.configured === "boolean") mailConfigured = data.configured;
+}catch(e){}
+updateVerifyCard();
+}
+
 function verifyNote(text){
 var note=document.getElementById("verifyNote");
 if(!note)return;
@@ -4402,7 +4415,7 @@ note.textContent=text;
 function updateVerifyCard(){
 var card=document.getElementById("verifyCard");
 if(!card)return;
-var needed=Boolean(currentUser&&currentUser.verifyRequired&&!currentUser.emailVerified);
+var needed=Boolean(currentUser&&currentUser.verifyRequired&&!currentUser.emailVerified&&mailConfigured!==false);
 card.style.display=needed?"block":"none";
 }
 
@@ -4485,6 +4498,8 @@ return response;
 })();
 
 function initializeApp(){
+
+refreshMailStatus();
 
 document.querySelectorAll('a[href^="https://wa.me/"]').forEach(function(a){
 

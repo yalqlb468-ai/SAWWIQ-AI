@@ -6,9 +6,12 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
 
-export async function createMockSupabase() {
+export async function createMockSupabase(options = {}) {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
+
+  // جداول مش موجودة في القاعدة (بتحاكي قاعدة اتعملها migration ناقص)
+  const missingTables = new Set(options.missingTables || []);
 
   const users = new Map();     // id -> { id, email, password, user_metadata, created_at }
   const tables = new Map();    // name -> rows[]
@@ -18,6 +21,20 @@ export async function createMockSupabase() {
     if (!tables.has(name)) tables.set(name, []);
     return tables.get(name);
   };
+
+  // زي PostgREST بالظبط لما الجدول مش موجود
+  app.use("/rest/v1", (req, res, next) => {
+    const name = String(req.path || "").replace(/^\//, "").split("?")[0];
+    if (missingTables.has(name)) {
+      return res.status(404).json({
+        code: "42P01",
+        details: null,
+        hint: null,
+        message: `relation "public.${name}" does not exist`
+      });
+    }
+    next();
+  });
 
   const findUserByEmail = (email) =>
     [...users.values()].find((u) => u.email.toLowerCase() === String(email).toLowerCase()) || null;
