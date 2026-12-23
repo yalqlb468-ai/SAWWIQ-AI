@@ -13,7 +13,7 @@ export async function createMockSupabase(options = {}) {
   // جداول مش موجودة في القاعدة (بتحاكي قاعدة اتعملها migration ناقص)
   const missingTables = new Set(options.missingTables || []);
 
-  const users = new Map();     // id -> { id, email, password, user_metadata, created_at }
+  const users = new Map();     // id -> { id, email, password, user_metadata, app_metadata, created_at }
   const tables = new Map();    // name -> rows[]
   const calls = [];            // سجل النداءات (للاختبار)
 
@@ -43,6 +43,7 @@ export async function createMockSupabase(options = {}) {
     id: u.id,
     email: u.email,
     user_metadata: u.user_metadata || {},
+    app_metadata: u.app_metadata || {},
     created_at: u.created_at,
     email_confirmed_at: u.email_confirmed_at || u.created_at
   });
@@ -55,7 +56,7 @@ export async function createMockSupabase(options = {}) {
   /* ---------- Auth ---------- */
 
   app.post("/auth/v1/admin/users", (req, res) => {
-    const { email, password, user_metadata } = req.body || {};
+    const { email, password, user_metadata, app_metadata } = req.body || {};
     if (!email || !password) return res.status(400).json({ code: "validation_failed" });
     if (findUserByEmail(email)) {
       return res.status(422).json({ code: "email_exists", message: "A user with this email address has already been registered" });
@@ -65,6 +66,7 @@ export async function createMockSupabase(options = {}) {
       email: String(email).toLowerCase(),
       password: String(password),
       user_metadata: user_metadata || {},
+      app_metadata: app_metadata || {},
       created_at: new Date().toISOString()
     };
     users.set(user.id, user);
@@ -89,6 +91,8 @@ export async function createMockSupabase(options = {}) {
     const body = req.body || {};
     if (body.password) user.password = String(body.password);
     if (body.user_metadata) user.user_metadata = { ...(user.user_metadata || {}), ...body.user_metadata };
+    // زي Supabase: app_metadata بيتدمج على مستوى المفاتيح العليا
+    if (body.app_metadata) user.app_metadata = { ...(user.app_metadata || {}), ...body.app_metadata };
     if (body.email) user.email = String(body.email).toLowerCase();
     return res.json(publicUser(user));
   });

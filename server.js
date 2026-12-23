@@ -240,6 +240,13 @@ const SUPABASE_URL = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
 const SUPABASE_DATA_KEY = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const SAWWIQ_ADMIN_KEY = process.env.SAWWIQ_ADMIN_KEY?.trim();
 
+// طبقة حماية تانية فوق الدور: قائمة IDs مسموح لها بالإدارة (مفصولة بفواصل).
+// لو المتغير متحدد، العضوية إلزامية حتى لو الدور في app_metadata = admin.
+const ADMIN_USER_ALLOWLIST = (process.env.SAWWIQ_ADMIN_USER_IDS || "")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+
 // حماية من الخطأ اللي سبّب ظهور المفتاح في لوج Render قبل كده:
 // لو SUPABASE_URL فيه مفتاح بالغلط، بنعطّل التخزين بدل ما الرابط (والمفتاح جواه)
 // يوصل لأي رسالة خطأ أو لوج. القيمة نفسها مش بتتطبع أبدًا.
@@ -471,8 +478,38 @@ async function supabaseAuthRequest(path, method = "GET", payload) {
   return { ok: response.ok, status: response.status, data };
 }
 
+// كل حقل هنا قرار أمني، فمكانه app_metadata (المستخدم مايقدرش يعدّله).
+// user_metadata المستخدم بيقدر يكتب فيه، فممنوع يتخذ منه أي قرار.
+const SECURITY_FIELDS = [
+  "sawwiq_role",
+  "session_epoch",
+  "verify_required",
+  "email_verified_by_app",
+  "verify_code_hash",
+  "verify_code_expires",
+  "verify_attempts",
+  "verify_sent_at",
+  "reset_code_hash",
+  "reset_code_expires",
+  "reset_attempts"
+];
+
+function securityMeta(user) {
+  const raw = (user && user.app_metadata) || {};
+  const picked = {};
+  for (const field of SECURITY_FIELDS) {
+    if (raw[field] !== undefined) picked[field] = raw[field];
+  }
+  return picked;
+}
+
+function profileMeta(user) {
+  return (user && user.user_metadata) || {};
+}
+
 function mapAuthUser(user) {
-  const meta = (user && user.user_metadata) || {};
+  const meta = profileMeta(user);
+  const sec = securityMeta(user);
   return {
     id: user.id,
     name: String(meta.name || ""),
@@ -481,9 +518,9 @@ function mapAuthUser(user) {
     country: String(meta.country || ""),
     // التحقق الفعلي عندنا (كود على البريد) مش مجرد علامة Supabase،
     // لأن التسجيل بيأكد الحساب تلقائيًا عند Supabase.
-    emailVerified: Boolean(meta.email_verified_by_app),
-    verifyRequired: Boolean(meta.verify_required),
-    role: String(meta.sawwiq_role || "customer"),
+    emailVerified: Boolean(sec.email_verified_by_app),
+    verifyRequired: Boolean(sec.verify_required),
+    role: String(sec.sawwiq_role || "customer"),
     createdAt: user.created_at
   };
 }
@@ -528,7 +565,7 @@ async function requireAuth(req, res, next) {
     // الجلسة بتبطل لو نسخة الجلسة في التوكن أقدم من نسخة الحساب
     // (بترتفع مع كل تغيير لكلمة المرور).
     const sessionEpoch = Number(session.ver || 0);
-    const userEpoch = Number((user.user_metadata && user.user_metadata.session_epoch) || 0);
+    const userEpoch = Number(securityMeta(user).session_epoch || 0);
     if (sessionEpoch !== userEpoch) {
       return res.status(401).json({ success: false, error: "انتهت الجلسة. سجّل الدخول من جديد." });
     }
@@ -568,7 +605,8 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
       email,
       password,
       email_confirm: true,
-      user_metadata: { name, phone, country, session_epoch: 0, verify_required: true }
+      user_metadata: { name, phone, country },
+      app_metadata: { session_epoch: 0, verify_required: true, email_verified_by_app: false }
     });
 
     if (!ok || !data?.id) {
@@ -588,7 +626,7 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      token: signToken(data.id, (data.user_metadata && data.user_metadata.session_epoch) || 0),
+      token: signToken(data.id, securityMeta(data).session_epoch || 0),
       user: mapAuthUser(data)
     });
   } catch (error) {
@@ -621,7 +659,7 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
 
     return res.json({
       success: true,
-      token: signToken(user.id, (user.user_metadata && user.user_metadata.session_epoch) || 0),
+      token: signToken(user.id, securityMeta(user).session_epoch || 0),
       user: mapAuthUser(user)
     });
   } catch (error) {
@@ -796,12 +834,13 @@ app.get("/api/auth/mail-status", (req, res) => {
   res.json({ configured: mailConfigured() });
 });
 
-async function patchAuthMetadata(user, extra) {
-  const merged = { ...(user.user_metadata || {}), ...extra };
+// القرارات الأمنية بتتكتب في app_metadata (المستخدم مايقدرش يغيّرها).
+async function patchSecurityMetadata(user, extra) {
+  const merged = { ...securityMeta(user), ...extra };
   const { ok, data } = await supabaseAuthRequest(
     `admin/users/${encodeURIComponent(user.id)}`,
     "PUT",
-    { user_metadata: merged }
+    { app_metadata: merged }
   );
   return ok ? data : null;
 }
@@ -814,13 +853,13 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
     });
   }
   try {
-    const meta = req.authUser.user_metadata || {};
+    const meta = securityMeta(req.authUser);
     const sentAt = meta.verify_sent_at ? Date.parse(meta.verify_sent_at) : 0;
     if (sentAt && Date.now() - sentAt < 60 * 1000) {
       return res.status(429).json({ success: false, error: "استنى دقيقة قبل ما تطلب كود جديد." });
     }
     const code = makeCode();
-    await patchAuthMetadata(req.authUser, {
+    await patchSecurityMetadata(req.authUser, {
       verify_code_hash: hashCode(code),
       verify_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString(),
       verify_sent_at: new Date().toISOString(),
@@ -840,7 +879,7 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
 app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
   try {
     const code = String(req.body?.code || "").trim();
-    const meta = req.authUser.user_metadata || {};
+    const meta = securityMeta(req.authUser);
     const expires = meta.verify_code_expires ? new Date(meta.verify_code_expires).getTime() : 0;
     if (!meta.verify_code_hash || !expires || Date.now() > expires) {
       return res.status(400).json({ success: false, error: "الكود منتهي. اطلب كود جديد." });
@@ -849,10 +888,10 @@ app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
       return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد." });
     }
     if (!codeMatches(code, meta.verify_code_hash)) {
-      await patchAuthMetadata(req.authUser, { verify_attempts: Number(meta.verify_attempts || 0) + 1 });
+      await patchSecurityMetadata(req.authUser, { verify_attempts: Number(meta.verify_attempts || 0) + 1 });
       return res.status(400).json({ success: false, error: "الكود غير صحيح." });
     }
-    await patchAuthMetadata(req.authUser, {
+    await patchSecurityMetadata(req.authUser, {
       verify_code_hash: null,
       verify_code_expires: null,
       email_verified_by_app: true
@@ -881,7 +920,7 @@ app.post("/api/auth/request-reset", authRateLimit, async (req, res) => {
     const user = await findAuthUserByEmail(email);
     if (user) {
       const code = makeCode();
-      await patchAuthMetadata(user, {
+      await patchSecurityMetadata(user, {
         reset_code_hash: hashCode(code),
         reset_code_expires: new Date(Date.now() + CODE_TTL_MS).toISOString(),
         reset_attempts: 0
@@ -915,7 +954,7 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
     }
 
     const user = await findAuthUserByEmail(email);
-    const meta = (user && user.user_metadata) || {};
+    const meta = securityMeta(user);
     const expires = meta.reset_code_expires ? new Date(meta.reset_code_expires).getTime() : 0;
 
     if (!user || !meta.reset_code_hash || !expires || Date.now() > expires) {
@@ -925,7 +964,7 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
       return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد." });
     }
     if (!codeMatches(code, meta.reset_code_hash)) {
-      await patchAuthMetadata(user, { reset_attempts: Number(meta.reset_attempts || 0) + 1 });
+      await patchSecurityMetadata(user, { reset_attempts: Number(meta.reset_attempts || 0) + 1 });
       return res.status(400).json({ success: false, error: "الكود غير صحيح." });
     }
 
@@ -934,13 +973,13 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
       "PUT",
       {
         password: newPassword,
-        user_metadata: {
-          ...(user.user_metadata || {}),
+        app_metadata: {
+          ...securityMeta(user),
           reset_code_hash: null,
           reset_code_expires: null,
           reset_attempts: 0,
           // رفع نسخة الجلسة = كل التوكنات القديمة بتبقى غير صالحة
-          session_epoch: Number((user.user_metadata || {}).session_epoch || 0) + 1
+          session_epoch: Number(securityMeta(user).session_epoch || 0) + 1
         }
       }
     );
@@ -1021,9 +1060,12 @@ async function requireAdmin(req, res, next) {
   if (session && session.sub) {
     try {
       const user = await fetchAuthUser(session.sub);
-      const meta = (user && user.user_metadata) || {};
-      const epochOk = Number(session.ver || 0) === Number(meta.session_epoch || 0);
-      if (user && epochOk && String(meta.sawwiq_role || "") === "admin") {
+      const sec = securityMeta(user);
+      const epochOk = Number(session.ver || 0) === Number(sec.session_epoch || 0);
+      const allowlisted =
+        ADMIN_USER_ALLOWLIST.length === 0 ||
+        ADMIN_USER_ALLOWLIST.includes(String((user && user.id) || ""));
+      if (user && epochOk && String(sec.sawwiq_role || "") === "admin" && allowlisted) {
         req.adminUser = mapAuthUser(user);
         adminFailures.delete(ip);
         console.log("[admin] session_auth", JSON.stringify({ admin: String(user.id).slice(0, 8) }));
@@ -1065,10 +1107,10 @@ app.post("/api/admin/bootstrap", adminRateLimit, async (req, res) => {
   try {
     const existing = await findAuthUserByEmail(email);
     if (existing) {
-      await patchAuthMetadata(existing, {
+      await patchSecurityMetadata(existing, {
         sawwiq_role: "admin",
         email_verified_by_app: true,
-        session_epoch: Number((existing.user_metadata || {}).session_epoch || 0) + 1
+        session_epoch: Number(securityMeta(existing).session_epoch || 0) + 1
       });
       console.log("[admin] bootstrap_promoted", JSON.stringify({ userId: String(existing.id).slice(0, 8) }));
       return res.json({ success: true, created: false, userId: existing.id });
@@ -1077,8 +1119,8 @@ app.post("/api/admin/bootstrap", adminRateLimit, async (req, res) => {
       email,
       password,
       email_confirm: true,
-      user_metadata: {
-        name,
+      user_metadata: { name },
+      app_metadata: {
         sawwiq_role: "admin",
         email_verified_by_app: true,
         session_epoch: 0,
