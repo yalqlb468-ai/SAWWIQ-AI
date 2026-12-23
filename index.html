@@ -1708,6 +1708,16 @@ onclick="logout()"
 
 </div>
 
+<div class="card" id="passwordCard" style="display:none;margin-bottom:20px">
+<h3>🔒 تغيير كلمة المرور</h3>
+<p>غيّر كلمة مرورك من غير ما تحتاج بريد. أي جهاز تاني داخل بحسابك هيتسجل خروجه تلقائيًا.</p>
+<input id="currentPasswordInput" type="password" autocomplete="current-password" placeholder="كلمة المرور الحالية" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<input id="newPasswordInput" type="password" autocomplete="new-password" placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<input id="newPassword2Input" type="password" autocomplete="new-password" placeholder="تأكيد كلمة المرور الجديدة" style="width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:8px">
+<button class="btn btn-primary" id="changePasswordButton" style="width:100%" onclick="submitPasswordChange()">تغيير كلمة المرور</button>
+<div class="meta-note" id="passwordNote" style="color:#0f172a"></div>
+</div>
+
 <div class="card" id="verifyCard" style="display:none;margin-bottom:20px">
 <h3>✉️ تأكيد البريد الإلكتروني</h3>
 <p>أكد بريدك عشان تقدر تعمل طلبات، وتقدر تستعيد كلمة المرور بأمان لو نسيتها.</p>
@@ -2653,7 +2663,95 @@ if(button){ button.disabled = false; button.textContent = "حفظ كلمة ال�
 }
 
 
+function setPasswordNote(text){
+
+const note = document.getElementById("passwordNote");
+
+if(!note){
+return;
+}
+
+note.textContent = text;
+note.style.display = text ? "block" : "none";
+
+}
+
+async function submitPasswordChange(){
+
+const button = document.getElementById("changePasswordButton");
+const current = document.getElementById("currentPasswordInput").value;
+const next = document.getElementById("newPasswordInput").value;
+const confirm = document.getElementById("newPassword2Input").value;
+
+if(!current || !next){
+setPasswordNote("اكتب كلمة المرور الحالية والجديدة.");
+return;
+}
+
+if(next.length < 8){
+setPasswordNote("كلمة المرور الجديدة لازم 8 أحرف على الأقل.");
+return;
+}
+
+if(next !== confirm){
+setPasswordNote("تأكيد كلمة المرور مش مطابق.");
+return;
+}
+
+if(next === current){
+setPasswordNote("اختار كلمة مرور مختلفة عن الحالية.");
+return;
+}
+
+button.disabled = true;
+setPasswordNote("بنغيّر كلمة المرور...");
+
+try{
+
+const response = await fetch(API_BASE + "/api/auth/change-password", {
+method: "POST",
+headers: {"Content-Type":"application/json","Authorization":"Bearer "+authToken},
+body: JSON.stringify({ currentPassword: current, newPassword: next })
+});
+
+const data = await response.json().catch(function(){ return null; });
+
+if(!response.ok || !data || !data.success){
+setPasswordNote((data && data.error) || "تعذر تغيير كلمة المرور. حاول تاني.");
+return;
+}
+
+authToken = data.token;
+localStorage.setItem("sawwiq_token", authToken);
+
+if(data.user){
+currentUser = data.user;
+localStorage.setItem("sawwiq_user", JSON.stringify(currentUser));
+}
+
+document.getElementById("currentPasswordInput").value = "";
+document.getElementById("newPasswordInput").value = "";
+document.getElementById("newPassword2Input").value = "";
+setPasswordNote("تم تغيير كلمة المرور. أي جهاز تاني هيتسجل خروجه.");
+
+}catch(error){
+setPasswordNote("تعذر الاتصال بالسيرفر. حاول تاني.");
+}finally{
+button.disabled = false;
+}
+
+}
+
 function logout(){
+
+const tokenToRevoke = authToken;
+
+if(tokenToRevoke){
+fetch(API_BASE + "/api/auth/logout", {
+method: "POST",
+headers: {"Authorization":"Bearer "+tokenToRevoke}
+}).catch(function(){});
+}
 
 authToken = "";
 currentUser = null;
@@ -2682,6 +2780,12 @@ const out = document.getElementById("logoutButton");
 
 if(out){
 out.style.display = currentUser ? "inline-block" : "none";
+}
+
+const passwordCard = document.getElementById("passwordCard");
+
+if(passwordCard){
+passwordCard.style.display = currentUser ? "block" : "none";
 }
 
 }

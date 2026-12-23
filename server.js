@@ -7,6 +7,17 @@ import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
 
 const app = express();
 
+// ترويسات أمان على كل رد (السيرفر API، والواجهة مستضافة على GitHub Pages).
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("X-Frame-Options", "DENY");
+  res.set("Referrer-Policy", "no-referrer");
+  res.set("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  res.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  next();
+});
+
 /* =========================
    تنظيف السجلات من أي سر
    (سبب مشكلة سابقة: رابط فيه مفتاح اتطبع في لوج Render)
@@ -85,11 +96,13 @@ app.use(express.json({ limit: "32kb" }));
    6 طلبات في الدقيقة - 60 طلب في اليوم
 ========================= */
 
-const PER_MINUTE = 6;
-const PER_DAY = 40;
+// الحدود قابلة للضبط من متغيرات البيئة. ملاحظة مهمة: العدّادات في الذاكرة،
+// فبتتصفّر مع كل إعادة تشغيل وبتتحسب لكل نسخة على حدة لو السيرفر اتوسّع.
+const PER_MINUTE = Number(process.env.SAWWIQ_AI_PER_MINUTE) || 6;
+const PER_DAY = Number(process.env.SAWWIQ_AI_PER_DAY) || 40;
 // حدود التكلفة للمساعد الذكي (حماية من الاستهلاك غير المصرح)
-const AI_GLOBAL_PER_DAY = 400;      // سقف إجمالي لكل اليوم — أقصى خسارة ممكنة محدودة
-const AI_PER_USER_PER_DAY = 40;     // سقف لكل حساب مسجل
+const AI_GLOBAL_PER_DAY = Number(process.env.SAWWIQ_AI_GLOBAL_PER_DAY) || 400; // سقف إجمالي لكل اليوم
+const AI_PER_USER_PER_DAY = Number(process.env.SAWWIQ_AI_PER_USER_PER_DAY) || 40; // سقف لكل حساب مسجل
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -116,6 +129,8 @@ function aiRateLimit(req, res, next) {
 }
 
 // حد منفصل للطلبات (مش بيتشارك مع حد المساعد الذكي)
+const ORDERS_PER_MINUTE = Number(process.env.SAWWIQ_ORDERS_PER_MINUTE) || 20;
+const ORDERS_PER_DAY = Number(process.env.SAWWIQ_ORDERS_PER_DAY) || 100;
 const orderHits = new Map();
 
 function orderRateLimit(req, res, next) {
@@ -123,7 +138,7 @@ function orderRateLimit(req, res, next) {
   const now = Date.now();
   const recent = (orderHits.get(ip) || []).filter((t) => now - t < DAY_MS);
   const lastMinute = recent.filter((t) => now - t < MINUTE_MS);
-  if (lastMinute.length >= 20 || recent.length >= 100) {
+  if (lastMinute.length >= ORDERS_PER_MINUTE || recent.length >= ORDERS_PER_DAY) {
     orderHits.set(ip, recent);
     return res.status(429).json({ success: false, error: "طلبات كثيرة، حاول بعد قليل." });
   }
@@ -267,7 +282,12 @@ const META_CONFIG = metaConfigFromEnv(process.env);
 // (في الحالة دي كل الجلسات بتنتهي مع كل إعادة تشغيل للسيرفر).
 const SESSION_SECRET =
   (process.env.SAWWIQ_SESSION_SECRET || "").trim() || randomBytes(32).toString("hex");
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// عمر الجلسة: 7 أيام افتراضيًا، وقابل للتعديل بين 1 و30 يوم من متغير البيئة.
+const SESSION_TTL_DAYS = Math.min(
+  Math.max(Number(process.env.SAWWIQ_SESSION_TTL_DAYS) || 7, 1),
+  30
+);
+const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function hashPassword(password) {
@@ -411,15 +431,11 @@ function mapOrder(row, options = {}) {
   return mapped;
 }
 
+// الحالة العامة فقط: مفيش أي تفاصيل عن أي نظام مظبوط ولا لأ.
 app.get("/api/health", (req, res) => {
-  const meta = metaHealth(META_CONFIG);
   res.set("Cache-Control", "no-store").json({
     status: "ok",
-    orderStorageConfigured: orderStoreReady(),
-    adminConfigured: Boolean(SAWWIQ_ADMIN_KEY),
-    accountsConfigured: orderStoreReady(),
-    metaEnabled: meta.enabled,
-    metaConfigured: meta.configured
+    ready: orderStoreReady() && Boolean(SAWWIQ_ADMIN_KEY)
   });
 });
 
@@ -993,6 +1009,106 @@ app.post("/api/auth/reset-password", authRateLimit, async (req, res) => {
   }
 });
 
+/* =========================
+   تغيير كلمة المرور وإنت داخل الجلسة — من غير بريد
+   بيتحقق من الحالية بنفس مسار الدخول، وبعدها بيرفع نسخة الجلسة
+   (كل الأجهزة التانية بتخرج) وبيرجّع توكن جديد للجهاز الحالي.
+========================= */
+
+// تسجيل الخروج: بيرفع نسخة الجلسة، فالتوكن الحالي وكل توكنات نفس الحساب بتبطل.
+// (بدون جدول جلسات، ده أضمن خيار متاح: الخروج بيبقى من كل الأجهزة.)
+app.post("/api/auth/logout", requireAuth, async (req, res) => {
+  try {
+    const epoch = Number(securityMeta(req.authUser).session_epoch || 0) + 1;
+    const { ok } = await supabaseAuthRequest(
+      `admin/users/${encodeURIComponent(req.user.id)}`,
+      "PUT",
+      { app_metadata: { ...securityMeta(req.authUser), session_epoch: epoch } }
+    );
+    if (!ok) {
+      return res.status(500).json({ success: false, error: "تعذر تسجيل الخروج حاليًا." });
+    }
+    console.log("[auth] logout", JSON.stringify({ userId: String(req.user.id).slice(0, 8) }));
+    return res.json({ success: true });
+  } catch {
+    return res.status(500).json({ success: false, error: "تعذر تسجيل الخروج حاليًا." });
+  }
+});
+
+const passwordFailures = new Map();
+const PASSWORD_MAX_FAILURES = 5;
+const PASSWORD_LOCK_MS = 15 * 60 * 1000;
+
+app.post("/api/auth/change-password", requireAuth, async (req, res) => {
+  const userId = String(req.user.id);
+  const currentPassword = String(req.body?.currentPassword || "");
+  const newPassword = String(req.body?.newPassword || "");
+
+  // حد محاولات لكل حساب (مش لكل IP، لأن ناس كتير بتشارك نفس الشبكة)
+  const now = Date.now();
+  const record = passwordFailures.get(userId) || { count: 0, since: now };
+  if (now - record.since > PASSWORD_LOCK_MS) {
+    record.count = 0;
+    record.since = now;
+  }
+  if (record.count >= PASSWORD_MAX_FAILURES) {
+    return res.status(429).json({ success: false, error: "محاولات كثيرة. حاول بعد 15 دقيقة." });
+  }
+
+  if (!currentPassword || newPassword.length < 8 || newPassword.length > 200) {
+    return res.status(400).json({
+      success: false,
+      error: "راجع البيانات: كلمة المرور الجديدة 8 أحرف على الأقل."
+    });
+  }
+  if (currentPassword === newPassword) {
+    return res.status(400).json({ success: false, error: "اختار كلمة مرور مختلفة عن الحالية." });
+  }
+
+  try {
+    // التحقق من كلمة المرور الحالية بنفس الطريقة اللي الدخول بيستخدمها
+    const check = await supabaseAuthRequest("token?grant_type=password", "POST", {
+      email: req.user.email,
+      password: currentPassword
+    });
+    if (!check.ok) {
+      record.count += 1;
+      record.since = record.since || now;
+      passwordFailures.set(userId, record);
+      // 400 مش 401: الجلسة سليمة، اللي غلط كلمة المرور الحالية.
+      // (الواجهة بتسجّل خروج تلقائي على أي 401، فـ401 هنا هتطرد المستخدم بسبب غلطة كتابة.)
+      return res.status(400).json({
+        success: false,
+        code: "wrong_password",
+        error: "كلمة المرور الحالية غير صحيحة."
+      });
+    }
+
+    const epoch = Number(securityMeta(req.authUser).session_epoch || 0) + 1;
+    const { ok, data } = await supabaseAuthRequest(
+      `admin/users/${encodeURIComponent(userId)}`,
+      "PUT",
+      {
+        password: newPassword,
+        app_metadata: { ...securityMeta(req.authUser), session_epoch: epoch }
+      }
+    );
+    if (!ok || !data || !data.id) {
+      return res.status(500).json({ success: false, error: "تعذر تغيير كلمة المرور حاليًا." });
+    }
+
+    passwordFailures.delete(userId);
+    console.log("[auth] password_changed", JSON.stringify({ userId: userId.slice(0, 8) }));
+    return res.json({
+      success: true,
+      token: signToken(userId, epoch),
+      user: mapAuthUser(data)
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: "تعذر تغيير كلمة المرور حاليًا." });
+  }
+});
+
 const adminFailures = new Map();
 const ADMIN_MAX_FAILURES = 10;
 const ADMIN_LOCK_MS = 15 * 60 * 1000;
@@ -1024,6 +1140,9 @@ setInterval(() => {
   }
   for (const [ip, record] of adminFailures) {
     if (now - record.since > ADMIN_LOCK_MS) adminFailures.delete(ip);
+  }
+  for (const [userId, record] of passwordFailures) {
+    if (now - record.since > PASSWORD_LOCK_MS) passwordFailures.delete(userId);
   }
 }, 10 * MINUTE_MS).unref?.();
 

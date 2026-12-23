@@ -16,11 +16,11 @@ test("تسجيل حساب للاختبار", async () => {
   state.token = res.json.token;
 });
 
-test("الصحة: metaEnabled=false و metaConfigured=false", async () => {
+test("الصحة: مفيش أي أعلام Meta في الرد", async () => {
   const res = await app.api("/api/health");
   assert.equal(res.status, 200);
-  assert.equal(res.json.metaEnabled, false);
-  assert.equal(res.json.metaConfigured, false);
+  assert.equal(res.json.metaEnabled, undefined);
+  assert.equal(res.json.metaConfigured, undefined);
 });
 
 test("مسار /api/meta/health بيفضل يرد (بس من غير تفاصيل إعداد)", async () => {

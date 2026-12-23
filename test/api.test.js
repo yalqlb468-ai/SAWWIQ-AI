@@ -26,11 +26,13 @@ async function verifyEmail(token) {
 test("الصحة: كل الأنظمة مضبوطة وMeta مقفولة", async () => {
   const res = await app.api("/api/health");
   assert.equal(res.status, 200);
-  assert.equal(res.json.orderStorageConfigured, true);
-  assert.equal(res.json.adminConfigured, true);
-  assert.equal(res.json.accountsConfigured, true);
-  assert.equal(res.json.metaEnabled, false);
-  assert.equal(res.json.metaConfigured, false);
+  assert.equal(res.json.status, "ok");
+  assert.equal(res.json.ready, true);
+  // ممنوع أي تفاصيل عن أي نظام مظبوط ولا لأ
+  assert.equal(res.json.orderStorageConfigured, undefined);
+  assert.equal(res.json.adminConfigured, undefined);
+  assert.equal(res.json.metaEnabled, undefined);
+  assert.equal(res.json.metaConfigured, undefined);
 });
 
 test("تسجيل حساب جديد: 201 + توكن + بيانات صحيحة", async () => {
