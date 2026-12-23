@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import OpenAI from "openai";
 import { randomInt, timingSafeEqual, randomBytes, scryptSync, createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
 
@@ -57,6 +58,77 @@ function logError(scope, error, extra = {}) {
 // مهم على Render عشان نعرف IP الزائر الحقيقي
 app.set("trust proxy", 1);
 
+// مش بنعلن اسم الإطار في الردود
+app.disable("x-powered-by");
+
+/* =========================
+   عنوان الزائر الحقيقي (F1)
+   المشكلة: الموقع ورا كلاودفلير، فآخر عنوان في سلسلة الـ proxy هو حافة
+   كلاودفلير مش العميل. لو حسبنا الحدود على العنوان ده، كل الزوار بيتشاركوا
+   نفس الحد. الحل:
+   1) نثق في ترويسة cf-connecting-ip بس لو الطلب فعلاً جاي من نطاق كلاودفلير.
+   2) وأهم حاجة: حدود الحساب نفسها (مش العنوان) هي خط الدفاع الحقيقي.
+========================= */
+
+// نطاقات كلاودفلير الرسمية (cloudflare.com/ips)
+const CLOUDFLARE_V4 = [
+  "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+  "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+  "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+  "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22"
+].map((cidr) => {
+  const [base, bits] = cidr.split("/");
+  return { base: ipv4ToInt(base), bits: Number(bits) };
+});
+
+const CLOUDFLARE_V6_PREFIX = [
+  "2400:cb00", "2606:4700", "2803:f800", "2405:b500", "2405:8100", "2c0f:f248"
+];
+
+function ipv4ToInt(ip) {
+  const parts = String(ip).split(".");
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    value = value * 256 + n;
+  }
+  return value;
+}
+
+function normalizeIp(value) {
+  const text = String(value == null ? "" : value).trim();
+  if (!text) return "";
+  const mapped = text.replace(/^::ffff:/i, "");
+  return isIP(mapped) ? mapped : "";
+}
+
+export function isCloudflareIp(value) {
+  const ip = normalizeIp(value);
+  if (!ip) return false;
+  if (isIP(ip) === 4) {
+    const target = ipv4ToInt(ip);
+    if (target === null) return false;
+    return CLOUDFLARE_V4.some(({ base, bits }) => {
+      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+      return (target & mask) === (base & mask);
+    });
+  }
+  const low = ip.toLowerCase();
+  if (CLOUDFLARE_V6_PREFIX.some((prefix) => low.startsWith(`${prefix}:`))) return true;
+  // 2a06:98c0::/29
+  return /^2a06:98c[0-7]:/.test(low);
+}
+
+// عنوان الزائر: ترويسة كلاودفلير مرفوضة إلا لو الطلب جاي من حافة كلاودفلير فعلاً
+export function clientIp(req) {
+  const peer = normalizeIp(req.ip) || String(req.ip || "").trim();
+  const fromCloudflare = normalizeIp(req.get("cf-connecting-ip"));
+  if (fromCloudflare && isCloudflareIp(peer)) return fromCloudflare;
+  return peer || "unknown";
+}
+
 // المواقع المسموح لها تكلم الـ API من المتصفح
 const ALLOWED_ORIGINS = [
   "https://jovial-meerkat-97f035.netlify.app",
@@ -109,7 +181,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const hits = new Map();
 
 function aiRateLimit(req, res, next) {
-  const ip = req.ip || "unknown";
+  const ip = clientIp(req);
   const now = Date.now();
 
   const recent = (hits.get(ip) || []).filter((t) => now - t < DAY_MS);
@@ -134,7 +206,8 @@ const ORDERS_PER_DAY = Number(process.env.SAWWIQ_ORDERS_PER_DAY) || 100;
 const orderHits = new Map();
 
 function orderRateLimit(req, res, next) {
-  const ip = req.ip || "unknown";
+  // المفتاح للحساب المسجّل (مش بيتأثر بتزوير العناوين)، وللزائر المجهول بالعنوان
+  const ip = req.user && req.user.id ? `user:${req.user.id}` : clientIp(req);
   const now = Date.now();
   const recent = (orderHits.get(ip) || []).filter((t) => now - t < DAY_MS);
   const lastMinute = recent.filter((t) => now - t < MINUTE_MS);
@@ -447,7 +520,7 @@ const AUTH_PER_MINUTE = 20;
 const authHits = new Map();
 
 function authRateLimit(req, res, next) {
-  const ip = req.ip || "unknown";
+  const ip = clientIp(req);
   const now = Date.now();
   const recent = (authHits.get(ip) || []).filter((t) => now - t < MINUTE_MS);
   if (recent.length >= AUTH_PER_MINUTE) {
@@ -651,6 +724,32 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
   }
 });
 
+/* حد محاولات الدخول لكل حساب (F1):
+   الحد على العنوان لوحده مش كفاية، لأن العنوان ممكن يتزوّر أو يتشارك.
+   العدّاد ده مفتاحه بصمة البريد نفسه، فمستحيل يتجاوزه تغيير الترويسات. */
+const loginFailures = new Map();
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
+function loginFailureKey(email) {
+  return createHmac("sha256", SESSION_SECRET).update(`login:${email}`).digest("hex").slice(0, 32);
+}
+
+function loginFailureRecord(key) {
+  const now = Date.now();
+  const record = loginFailures.get(key) || { count: 0, since: now };
+  if (now - record.since > LOGIN_LOCK_MS) {
+    record.count = 0;
+    record.since = now;
+  }
+  if (loginFailures.size > 5000) {
+    for (const [k, v] of loginFailures) {
+      if (now - v.since > LOGIN_LOCK_MS) loginFailures.delete(k);
+    }
+  }
+  return record;
+}
+
 app.post("/api/auth/login", authRateLimit, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام الحسابات غير مهيأ بعد." });
@@ -663,6 +762,15 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
       return res.status(400).json({ success: false, error: "أدخل البريد وكلمة المرور." });
     }
 
+    const failKey = loginFailureKey(email);
+    const failure = loginFailureRecord(failKey);
+    if (failure.count >= LOGIN_MAX_FAILURES) {
+      return res.status(429).json({
+        success: false,
+        error: "محاولات دخول كثيرة على هذا الحساب. حاول بعد 15 دقيقة أو استعيد كلمة المرور."
+      });
+    }
+
     const { ok, data } = await supabaseAuthRequest("token?grant_type=password", "POST", {
       email,
       password
@@ -670,8 +778,12 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
 
     const user = ok ? data?.user : null;
     if (!user?.id) {
+      failure.count += 1;
+      loginFailures.set(failKey, failure);
       return res.status(401).json({ success: false, error: "البريد أو كلمة المرور غير صحيحة." });
     }
+
+    loginFailures.delete(failKey);
 
     return res.json({
       success: true,
@@ -699,7 +811,7 @@ app.get("/api/my/orders", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/orders", orderRateLimit, requireAuth, async (req, res) => {
+app.post("/api/orders", requireAuth, orderRateLimit, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
   }
@@ -807,6 +919,23 @@ const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_RESET_ATTEMPTS = 5;
 const MAX_VERIFY_ATTEMPTS = 5;
 
+// حد محاولات كود التأكيد لكل زائر (عدّاد منفصل عن الدخول والتسجيل)
+const VERIFY_PER_MINUTE = 10;
+const verifyHits = new Map();
+
+function verifyRateLimit(req, res, next) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const recent = (verifyHits.get(ip) || []).filter((t) => now - t < 60 * 1000);
+  if (recent.length >= VERIFY_PER_MINUTE) {
+    verifyHits.set(ip, recent);
+    return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد بعد دقيقة." });
+  }
+  recent.push(now);
+  verifyHits.set(ip, recent);
+  next();
+}
+
 function mailConfigured() {
   return Boolean(MAIL_WEBHOOK_URL);
 }
@@ -892,20 +1021,34 @@ app.post("/api/auth/request-verify", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
+app.post("/api/auth/verify-email", verifyRateLimit, requireAuth, async (req, res) => {
   try {
     const code = String(req.body?.code || "").trim();
     const meta = securityMeta(req.authUser);
     const expires = meta.verify_code_expires ? new Date(meta.verify_code_expires).getTime() : 0;
-    if (!meta.verify_code_hash || !expires || Date.now() > expires) {
-      return res.status(400).json({ success: false, error: "الكود منتهي. اطلب كود جديد." });
-    }
+
+    // رسالة واحدة ثابتة لكل حالات الفشل: مفيش أي تفصيل عن حالة الحساب أو الكود
+    const invalid = { success: false, error: "الكود غير صحيح أو منتهي. اطلب كود جديد." };
+
+    // الأول: لو المحاولات خلصت، الكود بيتبطل خالص ولازم كود جديد
     if (Number(meta.verify_attempts || 0) >= MAX_VERIFY_ATTEMPTS) {
+      if (meta.verify_code_hash) {
+        await patchSecurityMetadata(req.authUser, { verify_code_hash: null, verify_code_expires: null });
+      }
       return res.status(429).json({ success: false, error: "محاولات كثيرة. اطلب كود جديد." });
     }
+    if (!meta.verify_code_hash || !expires || Date.now() > expires) {
+      return res.status(400).json(invalid);
+    }
     if (!codeMatches(code, meta.verify_code_hash)) {
-      await patchSecurityMetadata(req.authUser, { verify_attempts: Number(meta.verify_attempts || 0) + 1 });
-      return res.status(400).json({ success: false, error: "الكود غير صحيح." });
+      const attempts = Number(meta.verify_attempts || 0) + 1;
+      const patch = { verify_attempts: attempts };
+      if (attempts >= MAX_VERIFY_ATTEMPTS) {
+        patch.verify_code_hash = null;
+        patch.verify_code_expires = null;
+      }
+      await patchSecurityMetadata(req.authUser, patch);
+      return res.status(400).json(invalid);
     }
     await patchSecurityMetadata(req.authUser, {
       verify_code_hash: null,
@@ -1417,6 +1560,45 @@ app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
       error: errorMessage
     });
   }
+});
+
+/* =========================
+   معالجة الأخطاء (F3)
+   كل رد للعميل JSON نضيف: مفيش stack ولا اسم ملف ولا تفاصيل داخلية،
+   في أي بيئة (حتى لو NODE_ENV مش production).
+========================= */
+
+// أي مسار /api مش موجود: JSON بدل صفحة Express الافتراضية
+app.use("/api", (req, res) => {
+  res.status(404).json({ success: false, error: "المسار غير موجود." });
+});
+
+// معالج أخطاء موحد لكل الأخطاء غير المتوقعة (بما فيها أخطاء قراءة الجسم)
+app.use((err, req, res, next) => {
+  const type = String((err && err.type) || "");
+  const status = Number((err && (err.status || err.statusCode)) || 0) || 500;
+  logError("route_error", err instanceof Error ? err : new Error(String(err)), {
+    path: String(req.path || "").slice(0, 120)
+  });
+  if (res.headersSent) return next(err);
+  if (type === "entity.too.large") {
+    return res.status(413).json({ success: false, error: "الطلب أكبر من المسموح." });
+  }
+  if (type === "entity.parse.failed" || err instanceof SyntaxError) {
+    return res.status(400).json({ success: false, error: "صيغة الطلب غير صحيحة." });
+  }
+  if (status >= 400 && status < 500) {
+    return res.status(status).json({ success: false, error: "الطلب غير صحيح." });
+  }
+  return res.status(500).json({ success: false, error: "حصل خطأ غير متوقع. حاول تاني." });
+});
+
+// أي مسار خارج الـ API: صفحة 404 بسيطة بدون أي تفاصيل
+app.use((req, res) => {
+  res
+    .status(404)
+    .type("html")
+    .send("<!DOCTYPE html><html lang=\"ar\"><head><meta charset=\"utf-8\"><title>404</title></head><body><h1>الصفحة غير موجودة</h1></body></html>");
 });
 
 // أي خطأ غير متوقع: بيتسجل منظّف (بدون أسرار ولا روابط) بدل ما يطبع أي حاجة خام
