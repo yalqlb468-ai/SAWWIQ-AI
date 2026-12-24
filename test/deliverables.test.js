@@ -5,6 +5,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { bootApp } from "./support/harness.js";
 
 const app = await bootApp({ meta: false, mail: false });
@@ -205,4 +210,46 @@ test("الأدمن يحذف ملف: يختفي من القائمة والتحم�
 
   const listed = await list(customer.token, customer.orderId);
   assert.equal(listed.json.files.length, 0);
+});
+
+test("فيديو حقيقي بصوت: الملف اللي اتحمّل بيفتح بصورة وصوت وبنفس الجودة", async () => {
+  const run = promisify(execFile);
+  const dir = await mkdtemp(path.join(tmpdir(), "sawwiq-mp4-"));
+  const source = path.join(dir, "ad.mp4");
+  const downloadedPath = path.join(dir, "downloaded.mp4");
+
+  // فيديو 1080×1920 بصوت حقيقي
+  await run("ffmpeg", [
+    "-y",
+    "-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=30:duration=2",
+    "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+    source
+  ]);
+
+  const original = await readFile(source);
+  const admin = await adminToken();
+  const customer = await customerWithOrder();
+  const up = await upload(admin, customer.orderId, original, "video/mp4", "فيديو بصوت.mp4");
+  assert.equal(up.status, 201, up.text);
+  assert.equal(up.json.file.sha256, sha(original), "نفس بصمة الملف الأصلي");
+
+  const listed = await list(customer.token, customer.orderId);
+  const target = listed.json.files.find((f) => f.name.includes("فيديو بصوت"));
+  const download = await downloadBytes(target.downloadUrl);
+  assert.equal(sha(download.buffer), sha(original), "البايتات زي ما هي بعد التحميل");
+  await (await import("node:fs/promises")).writeFile(downloadedPath, download.buffer);
+
+  const probe = await run("ffprobe", [
+    "-v", "error", "-print_format", "json",
+    "-show_streams", "-show_format", downloadedPath
+  ]);
+  const info = JSON.parse(probe.stdout);
+  const video = info.streams.find((st) => st.codec_type === "video");
+  const audio = info.streams.find((st) => st.codec_type === "audio");
+  assert.ok(video, "فيه مسار صورة");
+  assert.ok(audio, "فيه مسار صوت");
+  assert.equal(Number(video.width), 1080);
+  assert.equal(Number(video.height), 1920);
+  assert.ok(Math.abs(Number(info.format.duration) - 2) < 0.2, "المدة زي الأصل");
 });
