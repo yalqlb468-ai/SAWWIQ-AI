@@ -2084,6 +2084,13 @@ style="display:flex;align-items:end"
 
 </div>
 
+<div class="card" id="adminServicesCard" style="display:none;margin-bottom:20px">
+<h3>💵 أسعار الخدمات</h3>
+<p style="color:#64748b;font-size:13.5px;margin-bottom:10px">السعر اللي بيتحفظ هنا هو اللي العميل بيشوفه وبيتدفع عليه في الطلبات الجديدة. التعديل بيتم على السيرفر، والكتالوج الأصلي بيفضل مرجع.</p>
+<div id="adminServicesList"></div>
+<button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminServices()">حفظ الأسعار</button>
+<div class="meta-note" id="adminServicesNote"></div>
+</div>
 <div class="card" id="adminLoginCard" style="display:none;margin-bottom:20px">
 <h3>🔐 دخول الإدارة</h3>
 <p>الدخول بحساب إداري (بريد وكلمة مرور). مش بنطلب كلمة مرور أي عميل.</p>
@@ -3914,6 +3921,62 @@ if(isAdminSession())return {"Content-Type":"application/json","Authorization":"B
 return {"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey};
 }
 
+// ===== أسعار الخدمات من لوحة الإدارة =====
+let adminServicesCache = null;
+
+async function loadAdminServices(force){
+const box = document.getElementById("adminServicesList");
+const card = document.getElementById("adminServicesCard");
+if(!box || !card) return;
+if(adminServicesCache && !force){ renderAdminServices(); return; }
+try{
+const response = await fetch(API_BASE + "/api/admin/services", { headers: adminHeaders() });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة الخدمات.");
+adminServicesCache = data.services;
+card.style.display = "block";
+renderAdminServices();
+}catch(error){
+card.style.display = "block";
+box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة الخدمات.") + '</div>';
+}
+}
+
+function renderAdminServices(){
+const box = document.getElementById("adminServicesList");
+if(!box || !adminServicesCache) return;
+box.innerHTML = adminServicesCache.map(function(service){
+const rows = service.tiers.map(function(tier){
+return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #e2e8f0">' +
+'<div style="flex:1;font-size:13.5px">' + escapeHTML(tier.name) + '</div>' +
+'<input type="number" min="1" max="10000" step="1" value="' + Number(tier.price) + '" data-service="' + escapeHTML(service.key) + '" data-tier="' + escapeHTML(tier.key) + '" style="width:90px;padding:6px;border-radius:8px;border:1px solid #cbd5e1;text-align:center">' +
+'<span style="font-size:12px;color:#64748b">$</span>' +
+'</div>';
+}).join("");
+return '<div style="margin-bottom:12px"><div style="font-weight:700;font-size:14px;margin-bottom:4px">' + escapeHTML(service.name) + '</div>' + rows + '</div>';
+}).join("");
+}
+
+async function saveAdminServices(){
+const box = document.getElementById("adminServicesList");
+const note = document.getElementById("adminServicesNote");
+if(!box) return;
+const tiers = [...box.querySelectorAll("input[data-service]")].map(function(input){
+return { serviceKey: input.dataset.service, tierKey: input.dataset.tier, price: Number(input.value) };
+});
+try{
+const response = await fetch(API_BASE + "/api/admin/services", { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ tiers: tiers }) });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر حفظ الأسعار.");
+adminServicesCache = data.services;
+renderAdminServices();
+await loadCreativeServices(true);
+if(note){ note.style.display = "block"; note.textContent = "تم حفظ الأسعار — العميل هيشوفها في الطلبات الجديدة."; }
+}catch(error){
+if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر حفظ الأسعار."; }
+}
+}
+
 async function loadAdminOrders(){
 const response=await fetch(API_BASE + "/api/admin/orders",{headers:adminHeaders()});
 const data=await response.json().catch(()=>null);
@@ -3943,6 +4006,7 @@ if(field) field.value = "";
 if(isAdminSession()){
 try{
 await loadAdminOrders();
+await loadAdminServices();
 if(card)card.style.display="none";
 navigate("admin");
 renderAdmin();
@@ -3973,6 +4037,7 @@ currentUser=data.user;
 localStorage.setItem("sawwiq_token",authToken);
 localStorage.setItem("sawwiq_user",JSON.stringify(currentUser));
 await loadAdminOrders();
+await loadAdminServices();
 const card=document.getElementById("adminLoginCard");
 if(card)card.style.display="none";
 renderAdmin();

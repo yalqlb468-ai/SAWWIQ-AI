@@ -3,6 +3,8 @@ import cors from "cors";
 import OpenAI from "openai";
 import { randomInt, timingSafeEqual, randomBytes, scryptSync, createHmac } from "node:crypto";
 import { isIP } from "node:net";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
 import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes, readRevision, writeRevision } from "./deliverables.js";
@@ -156,7 +158,7 @@ app.use(
     // (زي /api/meta/oauth/start)، فربط Meta بيفشل من الواجهة. الأمان محفوظ لأن
     // الـorigin قائمة محددة مش *
     credentials: true,
-    methods: ["GET", "POST", "PATCH", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "x-sawwiq-admin-key"],
     maxAge: 600
   })
@@ -510,8 +512,8 @@ const CREATIVE_STATUSES = [
   "ملغي ❌"
 ];
 
-function findCreativeTier(serviceKey, tierKey) {
-  const service = CREATIVE_SERVICES.find((item) => item.key === String(serviceKey || ""));
+function findCreativeTier(serviceKey, tierKey, catalog = CREATIVE_SERVICES) {
+  const service = catalog.find((item) => item.key === String(serviceKey || ""));
   if (!service) return null;
   const tier = service.tiers.find((item) => item.key === String(tierKey || ""));
   if (!tier) return null;
@@ -1418,13 +1420,88 @@ app.delete("/api/admin/orders/:orderCode/deliverables/:fileId", adminRateLimit, 
 ========================= */
 
 // الكتالوج عام (بدون تسجيل دخول) عشان الواجهة تعرض الأسعار من مصدر واحد
-app.get("/api/creative/services", (req, res) => {
-  res.set("Cache-Control", "public, max-age=300");
+/* ===== أسعار الخدمات: تعديل من لوحة الإدارة بدون migration =====
+ * التعديلات بتتخزن في ملف JSON جنب التطبيق، والكتالوج الأصلي بيفضل في الكود
+ * كقيمة افتراضية. أي فئة مش متعدلة بتفضل بسعرها الأصلي.
+ */
+const CATALOG_FILE = path.join(process.env.SAWWIQ_DATA_DIR || process.cwd(), "catalog-overrides.json");
+
+async function readCatalogOverrides() {
+  try {
+    const raw = await readFile(CATALOG_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function applyCatalogOverrides(overrides) {
+  return CREATIVE_SERVICES.map((service) => ({
+    ...service,
+    tiers: service.tiers.map((tier) => {
+      const found = overrides[`${service.key}:${tier.key}`];
+      if (!found || !(Number(found.price) > 0)) return tier;
+      return { ...tier, price: Number(found.price), delivery: found.delivery || tier.delivery };
+    })
+  }));
+}
+
+app.get("/api/creative/services", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const services = applyCatalogOverrides(await readCatalogOverrides());
   return res.json({
     success: true,
-    services: CREATIVE_SERVICES,
+    services,
     statuses: CREATIVE_STATUSES
   });
+});
+
+// الإدارة: قراءة الأسعار الفعلية (الأصل + أي تعديل)
+app.get("/api/admin/services", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const overrides = await readCatalogOverrides();
+    return res.json({ success: true, services: applyCatalogOverrides(overrides), overrides });
+  } catch (error) {
+    logError("admin_services_read_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر قراءة الخدمات." });
+  }
+});
+
+// الإدارة: تعديل أسعار فئات (سعر رقمي 1-10000)
+app.put("/api/admin/services", adminRateLimit, requireAdmin, async (req, res) => {
+  const items = Array.isArray(req.body && req.body.tiers) ? req.body.tiers : null;
+  if (!items || !items.length) {
+    return res.status(400).json({ success: false, error: "مفيش تعديلات في الطلب." });
+  }
+  if (items.length > 60) {
+    return res.status(400).json({ success: false, error: "تعديلات كتير في مرة واحدة." });
+  }
+  try {
+    const overrides = await readCatalogOverrides();
+    for (const item of items) {
+      const service = CREATIVE_SERVICES.find((entry) => entry.key === String(item && item.serviceKey));
+      const tier = service && service.tiers.find((entry) => entry.key === String(item && item.tierKey));
+      if (!tier) {
+        return res.status(400).json({ success: false, error: "فئة غير معروفة." });
+      }
+      const price = Number(item.price);
+      if (!Number.isFinite(price) || price < 1 || price > 10000) {
+        return res.status(400).json({ success: false, error: "السعر لازم يكون رقم بين 1 و10000." });
+      }
+      overrides[`${service.key}:${tier.key}`] = {
+        price: Math.round(price),
+        delivery: String(item.delivery || "").trim().slice(0, 40) || tier.delivery,
+        updatedAt: new Date().toISOString()
+      };
+    }
+    await writeFile(CATALOG_FILE, JSON.stringify(overrides, null, 2), "utf8");
+    console.log("[admin] services_updated", JSON.stringify({ count: items.length }));
+    return res.json({ success: true, services: applyCatalogOverrides(overrides), overrides });
+  } catch (error) {
+    logError("admin_services_write_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر حفظ الأسعار." });
+  }
 });
 
 app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) => {
@@ -1441,7 +1518,9 @@ app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) =
 
   try {
     const body = req.body || {};
-    const found = findCreativeTier(body.serviceKey, body.tierKey);
+    // السعر من الكتالوج الفعلي (مع أي تعديل من لوحة الإدارة)
+    const effectiveCatalog = applyCatalogOverrides(await readCatalogOverrides());
+    const found = findCreativeTier(body.serviceKey, body.tierKey, effectiveCatalog);
     const brand = String(body.brandName || "").trim();
     const brief = String(body.brief || "").trim();
     const referenceUrl = String(body.referenceUrl || "").trim();
