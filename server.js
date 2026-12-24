@@ -446,6 +446,14 @@ const ORDER_STATUSES = [
    لتغيير أي سعر: عدّل الرقم في الكتالوج ده وبس.
 ========================= */
 
+// طرق الدفع المسموحة — أي قيمة تانية بتترفض
+const PAYMENT_METHODS = [
+  "Binance Pay",
+  "USDT TRC20",
+  "Vodafone Cash / InstaPay مصر",
+  "Zain Cash / Orange Money الأردن"
+];
+
 const CREATIVE_PREFIX = "creative:";
 
 const CREATIVE_SERVICES = [
@@ -848,8 +856,11 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
 
-    if (!EMAIL_RE.test(email) || !password) {
+    if (!email || !password) {
       return res.status(400).json({ success: false, error: "أدخل البريد وكلمة المرور." });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ success: false, error: "صيغة البريد الإلكتروني غير صحيحة." });
     }
 
     const failKey = loginFailureKey(email);
@@ -1060,26 +1071,61 @@ app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) =
   }
 });
 
+// تحديث العميل لطلبه: اختيار طريقة الدفع، وتأكيد إنه حوّل.
+// الاتنين بيتحفظوا على السيرفر — مش في المتصفح بس.
 app.patch("/api/orders/:orderCode", requireAuth, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
   }
   const paymentMethod = String(req.body?.paymentMethod || "").trim();
-  if (!paymentMethod || paymentMethod.length > 60) {
-    return res.status(400).json({ success: false, error: "طريقة الدفع غير صالحة." });
+  const confirmPayment = Boolean(req.body?.confirmPayment);
+
+  if (!paymentMethod && !confirmPayment) {
+    return res.status(400).json({ success: false, error: "اختار طريقة الدفع الأول." });
   }
+  const filter = `orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}&client_ref=eq.${encodeURIComponent(req.user.id)}`;
+
   try {
-    const rows = await supabaseOrdersRequest(
-      `orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}&client_ref=eq.${encodeURIComponent(req.user.id)}`,
-      "PATCH",
-      { payment_method: paymentMethod, updated_at: new Date().toISOString() }
-    );
+    const current = await supabaseOrdersRequest(filter);
+    const row = Array.isArray(current) ? current[0] : null;
+    if (!row) {
+      return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    }
+
+    // التحقق من طريقة الدفع بعد التأكد إن الطلب بتاع صاحبه
+    if (paymentMethod && !PAYMENT_METHODS.includes(paymentMethod)) {
+      return res.status(400).json({ success: false, error: "طريقة الدفع غير صالحة." });
+    }
+
+    const patch = { updated_at: new Date().toISOString() };
+    if (paymentMethod) patch.payment_method = paymentMethod;
+
+    if (confirmPayment) {
+      if (isCreativeOrder(row)) {
+        return res.status(400).json({ success: false, error: "تأكيد الدفع متاح لطلبات الحملات فقط." });
+      }
+      if (row.status !== "في انتظار الدفع 💳" && row.status !== "في انتظار تأكيد التحويل عبر الواتساب 📞") {
+        return res.status(409).json({ success: false, error: "الطلب مش في حالة تسمح بتأكيد الدفع." });
+      }
+      if (!row.payment_method && !paymentMethod) {
+        return res.status(400).json({ success: false, error: "اختار طريقة الدفع الأول." });
+      }
+      patch.status = "في انتظار تأكيد التحويل عبر الواتساب 📞";
+    }
+
+    const rows = await supabaseOrdersRequest(filter, "PATCH", patch);
     if (!Array.isArray(rows) || !rows[0]) {
       return res.status(404).json({ success: false, error: "الطلب غير موجود." });
     }
+    console.log("[orders] customer_update", JSON.stringify({
+      order: rows[0].order_code,
+      status: rows[0].status,
+      payment: Boolean(patch.payment_method)
+    }));
     return res.json({ success: true, order: mapOrder(rows[0]) });
-  } catch {
-    return res.status(500).json({ success: false, error: "تعذر تحديث طريقة الدفع." });
+  } catch (error) {
+    logError("order_customer_update_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تحديث الطلب." });
   }
 });
 

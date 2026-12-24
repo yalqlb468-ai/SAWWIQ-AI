@@ -2450,6 +2450,17 @@ if(modal){
 
 setAuthMode(mode || "register");
 
+// تفريغ الحقول: من غير كده البريد القديم بيفضل في الخانة والكتابة بتضيف عليه
+["authEmailInput", "authPasswordInput", "authPassword2Input"].forEach(function(id){
+const field = document.getElementById(id);
+if(field) field.value = "";
+});
+
+setAuthError("");
+
+const resetBox = document.getElementById("resetError");
+if(resetBox){ resetBox.textContent = ""; resetBox.style.display = "none"; }
+
 modal.classList.add("show");
 
 }
@@ -2556,6 +2567,11 @@ setAuthError("");
 
 if(!email || !password){
 setAuthError("أدخل البريد الإلكتروني وكلمة المرور.");
+return;
+}
+
+if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
+setAuthError("صيغة البريد الإلكتروني غير صحيحة.");
 return;
 }
 
@@ -2744,6 +2760,9 @@ alert("تم تغيير كلمة المرور ✅\nسجّل الدخول بكلم
 document.getElementById("resetCodeInput").value = "";
 document.getElementById("resetPasswordInput").value = "";
 
+box.textContent = "";
+box.style.display = "none";
+
 setAuthMode("login");
 
 })
@@ -2850,6 +2869,9 @@ headers: {"Authorization":"Bearer "+tokenToRevoke}
 authToken = "";
 currentUser = null;
 userOrders = [];
+
+clearAdminPanel();
+renderCreativeOrders();
 
 localStorage.removeItem("sawwiq_token");
 localStorage.removeItem("sawwiq_user");
@@ -3271,7 +3293,7 @@ ${escapeHTML(order.status)}
 }
 
 
-function confirmPaymentAction(){
+async function confirmPaymentAction(){
 
 if(!currentUser){
 
@@ -3311,16 +3333,58 @@ return;
 
 }
 
+// بنأكد على السيرفر الأول — الحالة لازم تتحفظ هناك عشان الأدمن يشوفها
+try{
+
+const response =
+await fetch(
+API_BASE + "/api/orders/" + encodeURIComponent(order.id),
+{
+method:"PATCH",
+headers:{
+"Content-Type":"application/json",
+"Authorization":"Bearer " + authToken
+},
+body:JSON.stringify({
+paymentMethod: selectedPayment,
+confirmPayment: true
+})
+}
+);
+
+const data =
+await response.json().catch(function(){return null;});
+
+if(!response.ok || !data || !data.success){
+throw new Error((data && data.error) || "تعذر تأكيد الدفع.");
+}
+
 order.payment =
-selectedPayment;
+data.order.payment || selectedPayment;
 
 order.status =
-"في انتظار تأكيد التحويل عبر الواتساب 📞";
+data.order.status;
+
+const index =
+userOrders.findIndex(function(item){return String(item.id) === String(order.id);});
+
+if(index >= 0){
+userOrders[index] = data.order;
+}else{
+userOrders.push(data.order);
+}
 
 localStorage.setItem(
 "sawwiq_orders",
 JSON.stringify(userOrders)
 );
+
+}catch(error){
+
+alert(error.message || "تعذر تأكيد الدفع. حاول تاني.");
+return;
+
+}
 
 const message =
 
@@ -3595,6 +3659,24 @@ ${escapeHTML(o.status)}
 
 let adminAccessKey="";
 
+function clearAdminPanel(){
+const tbody = document.getElementById("adminTable");
+if(tbody){
+tbody.innerHTML = '<tr><td colspan="8"><div class="empty">سجّل دخول الإدارة لعرض الطلبات.</div></td></tr>';
+}
+["adminOrders", "adminPending"].forEach(function(id){
+const el = document.getElementById(id);
+if(el) el.textContent = "0";
+});
+["adminBudget", "adminFees"].forEach(function(id){
+const el = document.getElementById(id);
+if(el) el.textContent = "$0.00";
+});
+const filter = document.getElementById("adminFilter");
+if(filter) filter.value = "all";
+adminNote("");
+}
+
 function isAdminSession(){
 return Boolean(authToken && currentUser && currentUser.role==="admin");
 }
@@ -3621,6 +3703,10 @@ note.textContent=text;
 
 async function openAdmin(){
 const card=document.getElementById("adminLoginCard");
+if(!isAdminSession()){
+// من غير جلسة إدارة: مفيش أي بيانات طلبات تفضل معروضة على الشاشة
+clearAdminPanel();
+}
 if(isAdminSession()){
 try{
 await loadAdminOrders();
@@ -3914,7 +4000,14 @@ body:JSON.stringify({status:newStatus})
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر تحديث الطلب.");
 const index=userOrders.findIndex(o=>String(o.id)===String(orderId));
-if(index>=0)userOrders[index]=data.order;
+if(index>=0){
+// رد التحديث مش جواه الإجمالي الداخلي (بيتحسب في قائمة الأدمن بس)، فبنحافظ على القديم
+const previousTotal=userOrders[index].totalInternal;
+userOrders[index]=data.order;
+if(previousTotal!==undefined&&data.order.totalInternal===undefined){
+userOrders[index].totalInternal=previousTotal;
+}
+}
 renderAdmin();
 }catch(error){alert(error.message||"تعذر تحديث الطلب.");}
 }

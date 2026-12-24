@@ -215,17 +215,17 @@ test("حساب تاني مش قادر يعدّل طلب مش بتاعه: 404", a
   const res = await app.api(`/api/orders/${state.orderA.id}`, {
     method: "PATCH",
     token: state.userB.token,
-    body: { paymentMethod: "تحويل بنكي" }
+    body: { paymentMethod: "Binance Pay" }
   });
   assert.equal(res.status, 404);
 
   const own = await app.api(`/api/orders/${state.orderA.id}`, {
     method: "PATCH",
     token: state.userA.token,
-    body: { paymentMethod: "تحويل بنكي" }
+    body: { paymentMethod: "Binance Pay" }
   });
   assert.equal(own.status, 200);
-  assert.equal(own.json.order.payment, "تحويل بنكي");
+  assert.equal(own.json.order.payment, "Binance Pay");
 });
 
 test("الإدارة: من غير مفتاح 401، بمفتاح غلط 401، بمفتاح صحيح 200", async () => {
