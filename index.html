@@ -1869,6 +1869,11 @@ onclick="logout()"
 </div>
 
 <div class="card" style="margin-bottom:18px">
+<span class="meta-status" id="studioMachineStatus">جارٍ فحص الماكينة…</span>
+<p style="margin-top:10px;color:#475569;font-size:14px;line-height:1.7">الإنتاج بيحتاج بيئة فيها الماكينة (Chrome + FFmpeg + Python). لو الماكينة مش موجودة على السيرفر اللي فاتح منه الصفحة، الحالة فوق هتقول كده صريح — وساعتها الفيديو بيتعمل على جهاز فيه الماكينة، والناتج يترفع على الطلب من لوحة الإدارة، والعميل يشوفه ويحمّله زي أي ملف تاني.</p>
+</div>
+
+<div class="card" style="margin-bottom:18px">
 <div class="creative-form-row">
 <label>اسم العلامة</label>
 <input id="studioBrand" maxlength="60" placeholder="مثال: متجر نور">
@@ -2501,6 +2506,12 @@ warmApi();
 
 }
 
+if(page === "studio"){
+
+refreshStudioMachine();
+
+}
+
 }
 
 
@@ -2957,6 +2968,33 @@ let studioTimer = null;
 function studioNote(text){
 const box = document.getElementById("studioNote");
 if(box) box.textContent = text || "";
+}
+
+// حالة الماكينة على السيرفر اللي الصفحة فاتحة منه — بتُقرأ من /api/studio/status.
+async function refreshStudioMachine(){
+const pill = document.getElementById("studioMachineStatus");
+if(!pill) return;
+const role = currentUser && currentUser.role;
+if(!authToken || (role !== "owner" && role !== "admin")){
+pill.textContent = "لحساب المالك فقط";
+pill.style.background = "#334155";
+return;
+}
+try{
+const response = await fetch(API_BASE + "/api/studio/status", { headers: { "Authorization": "Bearer " + authToken } });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error("status");
+if(data.available){
+pill.textContent = "الماكينة متاحة على السيرفر ده";
+pill.style.background = "#166534";
+}else{
+pill.textContent = "الماكينة مش متاحة على السيرفر ده — الإنتاج بيتم على جهاز فيه الماكينة والناتج يترفع على الطلب";
+pill.style.background = "#9a3412";
+}
+}catch(error){
+pill.textContent = "تعذر فحص الماكينة";
+pill.style.background = "#9a3412";
+}
 }
 
 function updateStudioVisibility(){
@@ -4782,9 +4820,34 @@ history.replaceState(null,"",location.pathname+location.search);
 openAdmin();
 }
 }
-// ربط Meta: مقفول افتراضيًا. يتفعّل بعد ما السيرفر يتنشر بـ SAWWIQ_META_ENABLED=1
-// وبعده غيّر القيمة هنا إلى true.
-const META_ENABLED = false;
+// ربط Meta: الحالة بتيجي من السيرفر نفسه (GET /api/meta/health) — مفيش قيمة يدوية هنا.
+// السيرفر بيرجّع {enabled, configured} بس، مفيش أي مفاتيح ولا إعدادات.
+let META_ENABLED = false;
+let metaHealthChecked = false;
+
+async function loadMetaHealth(){
+try{
+const response=await fetch(API_BASE+"/api/meta/health");
+const data=await response.json().catch(function(){return null;});
+META_ENABLED=Boolean(data&&data.success&&data.enabled&&data.configured);
+}catch(error){
+META_ENABLED=false;
+}
+metaHealthChecked=true;
+applyMetaAvailability();
+return META_ENABLED;
+}
+
+function applyMetaAvailability(){
+if(META_ENABLED)return;
+var status=document.getElementById("metaStatus");
+if(status){
+status.textContent="غير متاح حاليًا";
+status.style.background="#334155";
+}
+var button=document.getElementById("metaDisconnect");
+if(button)button.style.display="none";
+}
 
 function metaNote(text){
 var note=document.getElementById("metaNote");
@@ -4796,7 +4859,7 @@ note.textContent=text;
 function connectMetaPlaceholder(){
 if(!currentUser){openAuthModal();return;}
 if(!META_ENABLED){
-metaNote("ربط Meta قيد التجهيز وسيتوفر قريبًا. عند تفعيله ستسجّل الدخول من صفحة Meta الرسمية، ولن نطلب منك كلمة مرور Facebook.");
+metaNote("ربط Meta مش مفعّل على النسخة دي لسه. لما يتفعّل هتسجّل الدخول من صفحة Meta الرسمية، ومش هنطلب منك كلمة مرور Facebook.");
 return;
 }
 connectMeta();
@@ -4889,10 +4952,12 @@ metaNote(error.message||"تعذر إلغاء الربط.");
 }
 
 document.addEventListener("DOMContentLoaded",function(){
+loadMetaHealth().then(function(on){
+if(!on)return;
 refreshMetaStatus();
 var params=new URLSearchParams(location.search);
 var outcome=params.get("meta");
-if(!META_ENABLED||!outcome)return;
+if(!outcome)return;
 if(outcome==="pending"){
 var ref=params.get("ref")||"";
 if(ref)completeMeta(ref);
@@ -4902,6 +4967,7 @@ refreshMetaStatus();
 }else{
 metaNote("ما اكتملش الربط. جرّب تاني.");
 }
+});
 });
 // ===== تأكيد البريد الإلكتروني =====
 // هل خدمة البريد مضبوطة على السيرفر؟ لو لأ، بنخفي بطاقة التأكيد

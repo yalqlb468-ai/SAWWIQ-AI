@@ -191,3 +191,14 @@ test("مسار كامل: طلب فيديو → إنتاج من الطلب → ا
   const buffer = Buffer.from(await download.arrayBuffer());
   assert.ok(buffer.length > 50000, `الحجم: ${buffer.length}`);
 });
+
+test("حالة الاستوديو ما بتسرّبش مسار الماكينة على السيرفر", async () => {
+  const admin = await adminSession();
+  const owner = await customerSession("ownerpath");
+  await app.api(`/api/admin/users/${owner.id}/role`, { method: "POST", token: admin, body: { role: "owner" } });
+  const login = await app.api("/api/auth/login", { method: "POST", body: { email: owner.email, password: "CustPass12345!" } });
+  const res = await app.api("/api/studio/status", { token: login.json.token });
+  assert.equal(res.status, 200);
+  assert.ok(res.json.available === true || res.json.available === false);
+  assert.equal(res.json.machineDir, undefined, "مفيش مسار سيرفر في الرد");
+});

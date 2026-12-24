@@ -133,3 +133,52 @@ test("عمود الإجمالي في لوحة الأدمن بيفضل صح بع�
   assert.ok(after.includes("تم تأكيد الدفع"), "الحالة اتغيرت");
   assert.ok(after.includes("$72.00"), `الإجمالي فضل صح بعد التغيير: ${after}`);
 });
+
+test("بطاقة Meta بتقول الحقيقة: غير متاح حاليًا ومفيش تحويل ولا وعد", async () => {
+  const email = unique("meta");
+  const password = "CustPass12345!";
+  await app.register(email, password);
+  await page.goto(FE, { waitUntil: "domcontentloaded" });
+  await sleep(700);
+  await page.evaluate(() => openAuthModal("login"));
+  await sleep(300);
+  await page.$eval("#authEmailInput", (e, v) => { e.value = v; }, email);
+  await page.$eval("#authPasswordInput", (e, v) => { e.value = v; }, password);
+  await page.click("#authSubmit");
+  await sleep(1800);
+
+  const pill = await page.$eval("#metaStatus", (e) => e.textContent.trim());
+  assert.equal(pill, "غير متاح حاليًا", `الحالة لازم تقول الحقيقة: ${pill}`);
+
+  const before = page.url();
+  await page.evaluate(() => document.querySelector('.meta-card button.btn-primary').click());
+  await sleep(400);
+  const note = await page.$eval("#metaNote", (e) => e.textContent.trim());
+  assert.ok(note.includes("مش مفعّل"), `ملاحظة صريحة: ${note}`);
+  assert.equal(page.url(), before, "مفيش تحويل لمكان تاني");
+});
+
+test("صفحة الاستوديو بتفحص الماكينة وتقول حالتها صريح", async () => {
+  const adminEmail = unique("adm3");
+  const adminPassword = "AdminPass12345!";
+  await app.api("/api/admin/bootstrap", { method: "POST", adminKey: ADMIN_KEY, body: { email: adminEmail, password: adminPassword } });
+  const ownerEmail = unique("own");
+  const reg = await app.register(ownerEmail, "CustPass12345!");
+  const adminLogin = await app.api("/api/auth/login", { method: "POST", body: { email: adminEmail, password: adminPassword } });
+  await app.api(`/api/admin/users/${reg.json.user.id}/role`, { method: "POST", token: adminLogin.json.token, body: { role: "owner" } });
+
+  await page.goto(FE, { waitUntil: "domcontentloaded" });
+  await sleep(700);
+  await page.evaluate(() => openAuthModal("login"));
+  await sleep(300);
+  await page.$eval("#authEmailInput", (e, v) => { e.value = v; }, ownerEmail);
+  await page.$eval("#authPasswordInput", (e, v) => { e.value = v; }, "CustPass12345!");
+  await page.click("#authSubmit");
+  await sleep(1800);
+
+  await page.evaluate(() => navigate("studio"));
+  await sleep(1200);
+  const text = await page.$eval("#studioMachineStatus", (e) => e.textContent.trim());
+  assert.ok(/الماكينة متاحة|الماكينة مش متاحة/.test(text), `الحالة اتقرأت من السيرفر: ${text}`);
+  assert.ok(!text.includes("جارٍ فحص"), "الفحص خلص مش واقف");
+});

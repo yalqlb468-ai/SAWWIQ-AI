@@ -1051,7 +1051,8 @@ app.post("/api/admin/users/:userId/role", adminRateLimit, requireAdmin, async (r
 
 app.get("/api/studio/status", requireOwner, async (req, res) => {
   try {
-    const status = await machineStatus();
+    // مسار الماكينة على السيرفر يفضل في اللوج بس — مش بيتسلّم للمتصفح.
+    const { machineDir, ...status } = await machineStatus();
     return res.json({ success: true, ...status, jobs: listJobs() });
   } catch (error) {
     logError("studio_status_failed", error);
@@ -1174,8 +1175,11 @@ app.post("/api/studio/jobs/:jobId/attach", requireOwner, async (req, res) => {
     if (!Array.isArray(rows) || !rows[0]) {
       return res.status(404).json({ success: false, error: "الطلب غير موجود." });
     }
+    // اسم الملف للعميل يبقى مفهوم (اسم النشاط + رقم الطلب)، مش اسم الماكينة الداخلي.
+    const { brand } = splitCreativeName(rows[0].activity_name);
+    const readable = String(brand || "").trim().slice(0, 60);
     const file = await saveDeliverable(orderCode, {
-      name: output.fileName,
+      name: readable ? `${readable}-${orderCode}.mp4` : output.fileName,
       mime: "video/mp4",
       buffer: output.buffer
     });
