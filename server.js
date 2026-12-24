@@ -292,10 +292,18 @@ const GROQ_API_KEY = RAW_KEY ? RAW_KEY.trim().replace(/^["']|["']$/g, "") : RAW_
 // فحص آمن: مفيش طباعة لأي جزء من المفتاح (ولا طوله ولا شكله)
 console.log("Groq key configured:", Boolean(GROQ_API_KEY));
 
+// قابل للتغيير من البيئة عشان نقدر نقيس الأداء على مزوّد وهمي محلي في الاختبارات.
+// القيمة الافتراضية هي Groq الحقيقي، فالسلوك في الإنتاج زي ما هو.
+const GROQ_BASE_URL = process.env.SAWWIQ_GROQ_BASE_URL || "https://api.groq.com/openai/v1";
+const AI_MODEL = process.env.SAWWIQ_AI_MODEL || "openai/gpt-oss-120b";
+const AI_MAX_TOKENS = Number(process.env.SAWWIQ_AI_MAX_TOKENS) || 3500;
+
 const client = GROQ_API_KEY
   ? new OpenAI({
       apiKey: GROQ_API_KEY,
-      baseURL: "https://api.groq.com/openai/v1"
+      baseURL: GROQ_BASE_URL,
+      timeout: Number(process.env.SAWWIQ_AI_TIMEOUT_MS) || 60000,
+      maxRetries: 0
     })
   : null;
 
@@ -432,6 +440,86 @@ const ORDER_STATUSES = [
   "تم الانتهاء 🎉"
 ];
 
+/* =========================
+   الخدمات الإبداعية (قسم مستقل عن الحملات)
+   التسعير هنا فقط — السيرفر هو اللي بيحدد السعر، والمتصفح مايقدرش يغيّره.
+   لتغيير أي سعر: عدّل الرقم في الكتالوج ده وبس.
+========================= */
+
+const CREATIVE_PREFIX = "creative:";
+
+const CREATIVE_SERVICES = [
+  {
+    key: "video",
+    name: "فيديو إعلاني بالذكاء الاصطناعي",
+    tagline: "فيديو قصير جاهز للنشر على فيسبوك وإنستجرام وتيك توك",
+    description:
+      "نكتب السكربت، نولّد المشاهد بالذكاء الاصطناعي، نضيف التعليق الصوتي والمونتاج، ونسلّمك الملف جاهز للنشر بصيغة مناسبة لكل منصة.",
+    includes: ["سكربت إعلاني مكتوب", "تعليق صوتي عربي", "مونتاج وموسيقى", "نسختين للتجربة", "ملف عمودي وأفقي"],
+    tiers: [
+      { key: "video15", name: "فيديو 15 ثانية", price: 25, delivery: "2-3 أيام عمل", details: "مناسب للإعلان السريع والستوري" },
+      { key: "video30", name: "فيديو 30 ثانية", price: 45, delivery: "3-4 أيام عمل", details: "الأكثر طلبًا: عرض كامل للمنتج" },
+      { key: "video60", name: "فيديو 60 ثانية", price: 80, delivery: "4-6 أيام عمل", details: "يحكي قصة المنتج ويشرح الفايدة" }
+    ]
+  },
+  {
+    key: "social",
+    name: "تصميم بوستات وإعلانات السوشيال ميديا",
+    tagline: "تصاميم ثابتة بهوية موحدة لحساباتك",
+    description:
+      "تصاميم احترافية للبوستات والإعلانات بمقاسات إنستجرام وفيسبوك، بنصوص إعلانية جاهزة، وبملفات مفتوحة تعدّل عليها.",
+    includes: ["تصاميم بمقاسات المنصات", "نص إعلاني لكل تصميم", "تعديلين مجانيين", "ملفات PNG جاهزة للنشر"],
+    tiers: [
+      { key: "social3", name: "3 تصاميم", price: 20, delivery: "2-3 أيام عمل", details: "بداية مناسبة لحساب جديد" },
+      { key: "social6", name: "6 تصاميم", price: 35, delivery: "3-4 أيام عمل", details: "تغطية أسبوعين محتوى" },
+      { key: "social10", name: "10 تصاميم", price: 55, delivery: "5-7 أيام عمل", details: "شهر محتوى كامل" }
+    ]
+  },
+  {
+    key: "brand",
+    name: "لوجو وهوية بصرية",
+    tagline: "هوية واضحة تميّز نشاطك عن المنافسين",
+    description:
+      "لوجو احترافي بأكثر من اتجاه، مع الألوان والخطوط وتطبيقات الهوية على البطاقة والبروفايل، وملفات جاهزة للطباعة والاستخدام الرقمي.",
+    includes: ["أكثر من اتجاه للوجو", "ملفات PNG وSVG", "دليل ألوان وخطوط", "تطبيقات على البطاقة والبروفايل"],
+    tiers: [
+      { key: "brand_logo", name: "لوجو فقط", price: 40, delivery: "3-4 أيام عمل", details: "لوجو باتجاهين وملفات جاهزة" },
+      { key: "brand_basic", name: "لوجو + دليل هوية مبسط", price: 90, delivery: "5-7 أيام عمل", details: "الأكثر طلبًا للأعمال الجديدة" },
+      { key: "brand_full", name: "هوية بصرية كاملة", price: 150, delivery: "7-10 أيام عمل", details: "هوية كاملة مع تطبيقات مطبوعة" }
+    ]
+  }
+];
+
+// حالات خاصة بالخدمات الإبداعية (منفصلة عن حالات الحملات)
+const CREATIVE_STATUSES = [
+  "طلب جديد 🆕",
+  "قيد التنفيذ 🎨",
+  "جاهز للمراجعة 👀",
+  "تعديلات مطلوبة ✏️",
+  "مكتمل ✅",
+  "ملغي ❌"
+];
+
+function findCreativeTier(serviceKey, tierKey) {
+  const service = CREATIVE_SERVICES.find((item) => item.key === String(serviceKey || ""));
+  if (!service) return null;
+  const tier = service.tiers.find((item) => item.key === String(tierKey || ""));
+  if (!tier) return null;
+  return { service, tier };
+}
+
+function isCreativeOrder(row) {
+  return String(row?.package_key || "").startsWith(CREATIVE_PREFIX);
+}
+
+// الوصف الكامل للطلب الإبداعي بيتخزن في activity_name بالشكل: "اسم النشاط — التفاصيل"
+function splitCreativeName(value) {
+  const text = String(value || "");
+  const index = text.indexOf(" — ");
+  if (index < 0) return { brand: text, brief: "" };
+  return { brand: text.slice(0, index), brief: text.slice(index + 3) };
+}
+
 function orderStoreReady() {
   if (SUPABASE_URL_LOOKS_LIKE_KEY) return false;
   try {
@@ -492,6 +580,8 @@ function mapOrder(row, options = {}) {
     payableToSawwiq: fee,
     country: row.country,
     package: row.package_name,
+    // نوع الطلب: حملة إعلانية أو خدمة إبداعية (الواجهة بتفصل بينهم بالحقل ده)
+    packageKey: row.package_key || "",
     percentage: Number(row.fee_percent),
     payment: row.payment_method,
     date: new Date(row.created_at).toLocaleString("ar-EG"),
@@ -880,6 +970,92 @@ app.post("/api/orders", requireAuth, orderRateLimit, async (req, res) => {
     return res.status(201).json({ success: true, order: mapOrder(rows[0]) });
   } catch (error) {
     console.error("Order creation failed. Check SUPABASE_URL format and database permissions.");
+    return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
+  }
+});
+
+/* =========================
+   الخدمات الإبداعية: كتالوج + طلب
+========================= */
+
+// الكتالوج عام (بدون تسجيل دخول) عشان الواجهة تعرض الأسعار من مصدر واحد
+app.get("/api/creative/services", (req, res) => {
+  res.set("Cache-Control", "public, max-age=300");
+  return res.json({
+    success: true,
+    services: CREATIVE_SERVICES,
+    statuses: CREATIVE_STATUSES
+  });
+});
+
+app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) => {
+  if (!orderStoreReady()) {
+    return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
+  }
+  if (req.user.verifyRequired && !req.user.emailVerified && mailConfigured()) {
+    return res.status(403).json({
+      success: false,
+      code: "email_not_verified",
+      error: "أكد بريدك الإلكتروني الأول عشان تقدر تطلب خدمة."
+    });
+  }
+
+  try {
+    const body = req.body || {};
+    const found = findCreativeTier(body.serviceKey, body.tierKey);
+    const brand = String(body.brandName || "").trim();
+    const brief = String(body.brief || "").trim();
+    const referenceUrl = String(body.referenceUrl || "").trim();
+    const country = String(body.country || req.user.country || "").trim();
+
+    // السعر من الكتالوج على السيرفر — أي رقم يبعته المتصفح بيتجاهل
+    if (!found) {
+      return res.status(400).json({ success: false, error: "الخدمة أو الفئة المطلوبة غير موجودة." });
+    }
+    if (brand.length < 2 || brand.length > 100) {
+      return res.status(400).json({ success: false, error: "اكتب اسم النشاط (حرفين على الأقل)." });
+    }
+    if (brief.length < 20 || brief.length > 900) {
+      return res.status(400).json({ success: false, error: "تفاصيل الطلب لازم تكون بين 20 و900 حرف." });
+    }
+    if (!country || country.length > 60) {
+      return res.status(400).json({ success: false, error: "حدد الدولة." });
+    }
+    let parsedUrl = null;
+    if (referenceUrl) {
+      try { parsedUrl = new URL(referenceUrl); } catch { parsedUrl = null; }
+      if (!parsedUrl || !["http:", "https:"].includes(parsedUrl.protocol) || referenceUrl.length > 300) {
+        return res.status(400).json({ success: false, error: "رابط المرجع لازم يبدأ بـhttp أو https." });
+      }
+    }
+
+    const price = Number(found.tier.price);
+    const orderCode = randomInt(10000000, 100000000).toString();
+    const rows = await supabaseOrdersRequest("orders", "POST", {
+      order_code: orderCode,
+      client_ref: req.user.id,
+      customer_name: String(req.user.name || "").trim(),
+      customer_email: String(req.user.email || "").trim().toLowerCase(),
+      customer_phone: String(req.user.phone || "").trim(),
+      activity_name: `${brand} — ${brief}`,
+      website_url: parsedUrl ? parsedUrl.toString() : "https://sawwiq.ai/creative",
+      budget: price,
+      fee_percent: 0,
+      fee_amount: 0,
+      total_amount: price,
+      country,
+      package_key: `${CREATIVE_PREFIX}${found.service.key}:${found.tier.key}`,
+      package_name: `${found.service.name} — ${found.tier.name}`,
+      status: CREATIVE_STATUSES[0]
+    });
+
+    if (!Array.isArray(rows) || !rows[0]) {
+      return res.status(500).json({ success: false, error: "لم يتم تأكيد حفظ الطلب." });
+    }
+    console.log("[creative] order_created", JSON.stringify({ order: rows[0].order_code, tier: found.tier.key, price }));
+    return res.status(201).json({ success: true, order: mapOrder(rows[0]) });
+  } catch (error) {
+    logError("creative_order_failed", error);
     return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
   }
 });
@@ -1422,7 +1598,7 @@ app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (r
     return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
   }
   const status = req.body?.status;
-  if (!ORDER_STATUSES.includes(status)) {
+  if (!ORDER_STATUSES.includes(status) && !CREATIVE_STATUSES.includes(status)) {
     return res.status(400).json({ success: false, error: "حالة الطلب غير صالحة." });
   }
   try {
@@ -1448,40 +1624,8 @@ app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (r
 ========================= */
 app.use("/api/meta", createMetaRouter(META_CONFIG, { requireAuth }));
 
-app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
-  try {
-    const message = req.body?.message;
-
-    if (!message || typeof message !== "string" || !message.trim()) {
-      return res.status(400).json({
-        success: false,
-        error: "لم يتم إرسال سؤال أو طلب للذكاء الاصطناعي."
-      });
-    }
-
-    if (message.length > MAX_MESSAGE_LENGTH) {
-      return res.status(400).json({
-        success: false,
-        error: "النص طويل جدًا، اختصره قليلًا."
-      });
-    }
-
-    if (!client) {
-      return res.status(500).json({
-        success: false,
-        error: "خدمة الذكاء الاصطناعي غير مهيأة حاليًا."
-      });
-    }
-
-    console.log("[ai] request", JSON.stringify({ length: message.length }));
-
-    const response = await client.chat.completions.create({
-      model: "openai/gpt-oss-120b",
-      max_tokens: 3500,
-      messages: [
-        {
-          role: "system",
-          content: `
+// نص تعليمات المساعد — مصدر واحد يستخدمه الرد العادي والرد المتدفق
+const AI_SYSTEM_PROMPT = `
 أنت الذكاء الاصطناعي الرسمي لمنصة سَوِّق | SAWWIQ AI، مستشار تسويق وإعلانات لأصحاب المشاريع والمتاجر في الشرق الأوسط.
 
 نطاق عمل سَوِّق حاليًا هو إعلانات Meta فقط (Facebook وInstagram). ركّز توصياتك عليها.
@@ -1515,13 +1659,46 @@ app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
 - النمو: ميزانية الإعلان من 100 إلى 400 دولار، وعمولة سَوِّق 15%.
 - الاحتراف: ميزانية الإعلان من 500 إلى 1000 دولار، وعمولة سَوِّق 10%.
 ميزانية الإعلان منفصلة عن عمولة سَوِّق، والعميل يدفعها لـ Meta مباشرة.
-`
-        },
-        {
-          role: "user",
-          content: message.trim()
-        }
-      ]
+`;
+
+function buildAiMessages(message) {
+  return [
+    { role: "system", content: AI_SYSTEM_PROMPT },
+    { role: "user", content: String(message || "").trim() }
+  ];
+}
+
+app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
+  try {
+    const message = req.body?.message;
+
+    if (!message || typeof message !== "string" || !message.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: "لم يتم إرسال سؤال أو طلب للذكاء الاصطناعي."
+      });
+    }
+
+    if (message.length > MAX_MESSAGE_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        error: "النص طويل جدًا، اختصره قليلًا."
+      });
+    }
+
+    if (!client) {
+      return res.status(500).json({
+        success: false,
+        error: "خدمة الذكاء الاصطناعي غير مهيأة حاليًا."
+      });
+    }
+
+    console.log("[ai] request", JSON.stringify({ length: message.length }));
+
+    const response = await client.chat.completions.create({
+      model: AI_MODEL,
+      max_tokens: AI_MAX_TOKENS,
+      messages: buildAiMessages(message)
     });
 
     let reply = response?.choices?.[0]?.message?.content?.trim();
@@ -1559,6 +1736,64 @@ app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
       success: false,
       error: errorMessage
     });
+  }
+});
+
+/* =========================
+   الرد المتدفق (SSE): أول كلمة بتوصل للعميل بمجرد ما الموديل يبدأ،
+   بدل ما يستنى الرد كامل. نفس التحقق ونفس الحدود ونفس البرومبت.
+========================= */
+
+app.post("/api/ai/stream", aiRateLimit, aiCostGuard, async (req, res) => {
+  const message = req.body?.message;
+
+  if (!message || typeof message !== "string" || !message.trim()) {
+    return res.status(400).json({ success: false, error: "لم يتم إرسال سؤال أو طلب للذكاء الاصطناعي." });
+  }
+  if (message.length > MAX_MESSAGE_LENGTH) {
+    return res.status(400).json({ success: false, error: "النص طويل جدًا، اختصره قليلًا." });
+  }
+  if (!client) {
+    return res.status(500).json({ success: false, error: "خدمة الذكاء الاصطناعي غير مهيأة حاليًا." });
+  }
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no"
+  });
+  res.flushHeaders?.();
+
+  const send = (payload) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  // العميل ساب الصفحة؟ نقفل. (بنراقب الرد نفسه، مش الطلب — الطلب بيقفل بعد ما جسمه يخلص)
+  let closed = false;
+  res.on("close", () => { closed = true; });
+
+  try {
+    console.log("[ai] stream_request", JSON.stringify({ length: message.length }));
+    const stream = await client.chat.completions.create({
+      model: AI_MODEL,
+      max_tokens: AI_MAX_TOKENS,
+      stream: true,
+      messages: buildAiMessages(message)
+    });
+
+    for await (const part of stream) {
+      if (closed || res.writableEnded) break;
+      const delta = part?.choices?.[0]?.delta?.content;
+      if (delta) send({ delta });
+    }
+    if (!res.writableEnded) {
+      send({ done: true });
+      res.end();
+    }
+  } catch (error) {
+    logError("ai_stream_failed", error);
+    if (!res.writableEnded) {
+      send({ error: "تعذر إكمال الرد حاليًا. حاول تاني." });
+      res.end();
+    }
   }
 });
 

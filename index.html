@@ -677,6 +677,25 @@ th,td{padding:8px 6px;font-size:12px}
 th,td{padding:7px 5px}
 .section-title h2{font-size:19px}
 }
+
+.creative-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-bottom:22px}
+.creative-card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 5px 20px rgba(0,0,0,.06);border:1px solid #e5e7eb}
+.creative-card h3{margin:0 0 6px;font-size:18px;color:#0f172a}
+.creative-card p{color:#475569;font-size:13px;line-height:1.8;margin:0 0 12px}
+.creative-includes{list-style:none;padding:0;margin:0 0 14px;display:grid;gap:6px}
+.creative-includes li{font-size:12.5px;color:#334155}
+.creative-includes li::before{content:"✓";color:#16a34a;font-weight:700;margin-inline-end:6px}
+.tier{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;transition:.15s;background:#f8fafc}
+.tier:hover{border-color:#16a34a}
+.tier.selected{border-color:#16a34a;background:#f0fdf4;box-shadow:0 0 0 2px rgba(22,163,74,.15)}
+.tier .tier-name{font-size:13px;font-weight:700;color:#0f172a}
+.tier .tier-meta{font-size:11.5px;color:#64748b}
+.tier .tier-price{font-size:15px;font-weight:800;color:#16a34a;white-space:nowrap}
+.creative-form-row{margin-bottom:10px}
+.creative-form-row label{display:block;font-size:12.5px;color:#334155;margin-bottom:4px}
+.creative-form-row input,.creative-form-row textarea,.creative-form-row select{width:100%;padding:12px;border-radius:10px;border:1px solid #cbd5e1;font-family:inherit;font-size:14px;background:#fff;color:#0f172a}
+.creative-summary{background:#0f172a;color:#e2e8f0;border-radius:14px;padding:14px;font-size:13px;line-height:1.9;margin-bottom:12px}
+.creative-summary strong{color:#4ade80}
 </style>
 </head>
 
@@ -718,6 +737,10 @@ th,td{padding:7px 5px}
 
 <button onclick="navigate('assistant')">
 💬 المساعد
+</button>
+
+<button onclick="navigate('creative')">
+🎨 خدمات إبداعية
 </button>
 
 </div>
@@ -1730,6 +1753,31 @@ onclick="logout()"
 </div>
 
 <div class="section-title">
+<h2>طلبات الخدمات الإبداعية</h2>
+</div>
+
+<div class="table-wrap" id="creativeOrdersWrap" style="margin-bottom:22px">
+
+<table>
+
+<thead>
+
+<tr>
+<th>رقم الطلب</th>
+<th>الخدمة</th>
+<th>السعر</th>
+<th>الحالة</th>
+</tr>
+
+</thead>
+
+<tbody id="creativeOrdersTable"></tbody>
+
+</table>
+
+</div>
+
+<div class="section-title">
 <h2>سجل الحملات</h2>
 </div>
 
@@ -1765,6 +1813,40 @@ onclick="logout()"
 <!-- =========================
 المساعد
 ========================= -->
+
+<section id="creative" class="page">
+
+<div class="section-title">
+<h2>🎨 الخدمات الإبداعية</h2>
+<p>فيديوهات إعلانية، تصاميم سوشيال، ولوجو وهوية بصرية — بأسعار ثابتة، ومنفصلة تمامًا عن الحملات الإعلانية.</p>
+</div>
+
+<div class="creative-grid" id="creativeGrid"></div>
+
+<div class="card" id="creativeOrderCard" style="display:none">
+<h3>تفاصيل الطلب</h3>
+<div class="creative-summary" id="creativeSummary"></div>
+<div class="creative-form-row">
+<label>اسم النشاط أو المشروع</label>
+<input id="creativeBrand" maxlength="100" placeholder="مثال: متجر نور">
+</div>
+<div class="creative-form-row">
+<label>تفاصيل الطلب (المطلوب بالظبط)</label>
+<textarea id="creativeBrief" rows="4" maxlength="900" placeholder="اكتب وصف المنتج أو النشاط، الجمهور، والأسلوب اللي تحبه، وأي مرجع عندك."></textarea>
+</div>
+<div class="creative-form-row">
+<label>رابط مرجعي (اختياري)</label>
+<input id="creativeRef" placeholder="https://..." inputmode="url">
+</div>
+<div class="creative-form-row">
+<label>الدولة</label>
+<input id="creativeCountry" maxlength="60" placeholder="ليبيا">
+</div>
+<button class="btn btn-primary" id="creativeSubmit" style="width:100%" onclick="submitCreativeOrder()">إرسال الطلب</button>
+<div class="meta-note" id="creativeNote"></div>
+</div>
+
+</section>
 
 <section id="assistant" class="page">
 
@@ -2341,6 +2423,18 @@ renderPaymentDetails();
 if(page === "admin"){
 
 renderAdmin();
+
+}
+
+if(page === "creative"){
+
+loadCreativeServices();
+
+}
+
+if(page === "assistant"){
+
+warmApi();
 
 }
 
@@ -3318,6 +3412,8 @@ document.getElementById("ordersTable").innerHTML = `
 </tr>
 `;
 
+renderCreativeOrders();
+
 return;
 
 }
@@ -3422,6 +3518,8 @@ document.getElementById(
 "statFees"
 ).textContent =
 "$" + fees.toFixed(2);
+
+renderCreativeOrders();
 
 const tbody =
 document.getElementById("ordersTable");
@@ -3583,6 +3681,54 @@ adminNote(error.message||"تعذر الدخول.");
 }
 
 
+const CAMPAIGN_STATUS_OPTIONS = [
+"في انتظار الدفع 💳",
+"في انتظار تأكيد التحويل عبر الواتساب 📞",
+"تم تأكيد الدفع ✅",
+"جاري التنفيذ 🚀",
+"تم الانتهاء 🎉"
+];
+
+const CREATIVE_STATUS_OPTIONS = [
+"طلب جديد 🆕",
+"قيد التنفيذ 🎨",
+"جاهز للمراجعة 👀",
+"تعديلات مطلوبة ✏️",
+"مكتمل ✅",
+"ملغي ❌"
+];
+
+function statusSelectHtml(order){
+
+const options =
+isCreativeOrder(order)
+? CREATIVE_STATUS_OPTIONS
+: CAMPAIGN_STATUS_OPTIONS;
+
+return `
+<select
+class="status-select"
+onchange="changeOrderStatus(${order.id},this.value)"
+>
+
+<option value="">
+تغيير الحالة
+</option>
+
+${options.map(function(status){
+return `
+<option
+value="${escapeHTML(status)}"
+${order.status === status ? "selected" : ""}
+>
+${escapeHTML(status)}
+</option>`;
+}).join("")}
+
+</select>`;
+
+}
+
 function renderAdmin(){
 
 const filter =
@@ -3610,11 +3756,16 @@ let pending = 0;
 
 userOrders.forEach(function(o){
 
+// الخدمات الإبداعية سعرها مش ميزانية إعلان ومفيهاش عمولة، فمابتتحسبش هنا
+if(!isCreativeOrder(o)){
+
 allBudget +=
 Number(o.budget) || 0;
 
 allFees +=
 Number(o.fee) || 0;
+
+}
 
 if(
 o.status === "في انتظار الدفع 💳" ||
@@ -3735,51 +3886,7 @@ ${escapeHTML(o.status)}
 
 <td>
 
-<select
-class="status-select"
-onchange="changeOrderStatus(${o.id},this.value)"
->
-
-<option value="">
-تغيير الحالة
-</option>
-
-<option
-value="في انتظار الدفع 💳"
-${o.status === "في انتظار الدفع 💳" ? "selected" : ""}
->
-في انتظار الدفع
-</option>
-
-<option
-value="في انتظار تأكيد التحويل عبر الواتساب 📞"
-${o.status === "في انتظار تأكيد التحويل عبر الواتساب 📞" ? "selected" : ""}
->
-في انتظار التأكيد
-</option>
-
-<option
-value="تم تأكيد الدفع ✅"
-${o.status === "تم تأكيد الدفع ✅" ? "selected" : ""}
->
-تم تأكيد الدفع
-</option>
-
-<option
-value="جاري التنفيذ 🚀"
-${o.status === "جاري التنفيذ 🚀" ? "selected" : ""}
->
-جاري التنفيذ
-</option>
-
-<option
-value="تم الانتهاء 🎉"
-${o.status === "تم الانتهاء 🎉" ? "selected" : ""}
->
-تم الانتهاء
-</option>
-
-</select>
+${statusSelectHtml(o)}
 
 
 </td>
@@ -3855,6 +3962,18 @@ box.scrollHeight;
 }
 
 
+let lastWarmAt = 0;
+
+// تنبيه خفيف للسيرفر عشان أول رسالة ماتدفعش تمن فتح الاتصال من الصفر
+function warmApi(force){
+  const now = Date.now();
+  if(!force && now - lastWarmAt < 60000) return;
+  lastWarmAt = now;
+  try{
+    fetch(API_BASE + "/api/health", { cache: "no-store" }).catch(function(){});
+  }catch(error){}
+}
+
 async function sendAI(){
 
 const input =
@@ -3884,10 +4003,11 @@ document.getElementById(
 const loadingId =
 "ai-loading-" + Date.now();
 
+let loading = null;
+
 if(box){
 
-const loading =
-document.createElement("div");
+loading = document.createElement("div");
 
 loading.className =
 "msg ai";
@@ -3895,8 +4015,8 @@ loading.className =
 loading.id =
 loadingId;
 
-loading.innerHTML =
-"🤖 جاري تحليل طلبك...";
+loading.textContent =
+"🤖 جاري الكتابة...";
 
 box.appendChild(loading);
 
@@ -3905,189 +4025,193 @@ box.scrollHeight;
 
 }
 
+const startedAt = Date.now();
+let firstChunkAt = 0;
+let bubble = null;
+
+function ensureBubble(){
+
+if(bubble) return bubble;
+
+if(loading){
+loading.remove();
+loading = null;
+}
+
+bubble = document.createElement("div");
+bubble.className = "msg ai";
+
+if(box){
+box.appendChild(bubble);
+}
+
+return bubble;
+
+}
+
+function appendText(text){
+
+const target = ensureBubble();
+
+target.textContent += text;
+
+if(!firstChunkAt){
+firstChunkAt = Date.now();
+console.log("[ai] first_chunk_ms", firstChunkAt - startedAt);
+}
+
+if(box){
+box.scrollTop = box.scrollHeight;
+}
+
+}
+
+function clearLoading(){
+if(loading){
+loading.remove();
+loading = null;
+}
+}
+
+try{
+
+const response =
+await fetch(
+API_BASE + "/api/ai/stream",
+{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({message:question})
+}
+);
+
+const contentType =
+String(response.headers.get("content-type") || "");
+
+if(!response.ok || !response.body || contentType.indexOf("text/event-stream") === -1){
+throw new Error("stream_unavailable");
+}
+
+const reader =
+response.body.getReader();
+
+const decoder =
+new TextDecoder();
+
+let buffer = "";
+let streamError = "";
+
+while(true){
+
+const step =
+await reader.read();
+
+if(step.done) break;
+
+buffer += decoder.decode(step.value, {stream:true});
+
+let index;
+
+while((index = buffer.indexOf("\n\n")) >= 0){
+
+const frame =
+buffer.slice(0, index).trim();
+
+buffer =
+buffer.slice(index + 2);
+
+if(frame.indexOf("data:") !== 0) continue;
+
+let payload = null;
+
+try{
+payload = JSON.parse(frame.slice(5).trim());
+}catch(error){
+continue;
+}
+
+if(payload && payload.delta){
+appendText(payload.delta);
+}
+
+if(payload && payload.error){
+streamError = payload.error;
+}
+
+}
+
+}
+
+clearLoading();
+
+if(streamError){
+throw new Error(streamError);
+}
+
+if(!bubble){
+addAIMessage(
+"لم يصل رد من الذكاء الاصطناعي. جرّب تاني.",
+"ai"
+);
+}else{
+console.log("[ai] total_ms", Date.now() - startedAt);
+}
+
+}catch(error){
+
+// لو التدفق مش متاح (سيرفر قديم أو شبكة): نرجع للرد العادي
 try{
 
 const response =
 await fetch(
 API_BASE + "/api/ai",
 {
-
 method:"POST",
-
-headers:{
-"Content-Type":"application/json"
-},
-
-body:JSON.stringify({
-
-message:
-
-`أنت مساعد سَوِّق SAWWIQ AI التسويقي.
-
-أنت مستشار تسويق ذكي داخل منصة سَوِّق.
-
-مهمتك مساعدة أصحاب المشاريع والمتاجر في الشرق الأوسط
-على فهم التسويق والإعلانات واتخاذ قرارات أفضل.
-
-يمكنك مساعدة العميل في:
-
-- تحليل المنتج أو النشاط.
-- تحليل الجمهور المستهدف.
-- اقتراح الدولة أو السوق المناسب.
-- اقتراح أفضل منصة إعلانية.
-- اقتراح ميزانية مناسبة.
-- اقتراح استراتيجية تسويقية.
-- كتابة نصوص إعلانية قوية.
-- كتابة عناوين ووصف للإعلانات.
-- اقتراح أفكار فيديوهات دعائية.
-- اقتراح عروض تسويقية.
-- تحسين وصف المنتج.
-- اقتراح أفكار منشورات.
-- تقديم أفكار للحملات.
-- شرح طريقة عمل سَوِّق.
-- شرح الباقات والأسعار.
-- الإجابة عن أسئلة الدفع.
-
-باقات سَوِّق الحالية:
-
-🥉 البداية:
-ميزانية الإعلان من $50 إلى $90.
-عمولة سَوِّق 20%.
-
-🥈 النمو:
-ميزانية الإعلان من $100 إلى $400.
-عمولة سَوِّق 15%.
-
-🥇 الاحتراف:
-ميزانية الإعلان من $500 إلى $1000.
-عمولة سَوِّق 10%.
-
-مهم جدًا:
-ميزانية الإعلان منفصلة عن عمولة سَوِّق.
-
-مثال:
-ميزانية إعلان $100 تُدفع لـ Meta مباشرة، وعمولة سَوِّق $15 تُدفع لسَوِّق. مفيش مبلغ إجمالي بيجمع الاتنين، وممنوع تقول للعميل إنه هيدفع 115.
-
-طرق الدفع الموجودة حاليًا:
-- Binance Pay
-- USDT TRC20
-- Vodafone Cash / InstaPay مصر
-- Zain Cash / Orange Money الأردن
-
-مهم جدًا:
-لا تدّعي أبدًا أنك نشرت إعلانًا فعليًا أو شغلت حملة فعلية
-أو دفعت أموالًا أو تواصلت مع Meta أو Google أو TikTok
-أو أي منصة إعلانية، لأن هذه الوظائف تحتاج إلى ربط رسمي بالمنصات.
-
-إذا أعطاك العميل رابط منتج أو نشاط،
-استخدم المعلومات الموجودة في السؤال فقط
-ولا تخترع معلومات غير موجودة.
-
-إذا كانت المعلومات غير كافية،
-اطلب من العميل البيانات المهمة بدل التخمين.
-
-أجب بالعربية.
-
-أسلوب الإجابة:
-واضح.
-مباشر.
-عملي.
-احترافي.
-مناسب لصاحب مشروع يريد نتيجة فعلية.
-
-لا تستخدم إجابات عامة إذا كان بإمكانك تقديم خطوات
-أو اقتراحات محددة.
-
-سؤال العميل:
-
-${question}`
-
-})
-
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({message:question})
 }
 );
 
-let data = null;
+const data =
+await response.json().catch(function(){return null;});
 
-try{
+clearLoading();
 
-data =
-await response.json();
+if(response.ok && data && data.success){
 
-}catch(e){
-
-data = null;
-
+if(bubble){
+bubble.remove();
+bubble = null;
 }
-
-const loading =
-document.getElementById(
-loadingId
-);
-
-if(loading){
-
-loading.remove();
-
-}
-
-if(
-response.ok &&
-data &&
-data.success
-){
 
 addAIMessage(
-data.reply ||
-"لم يصل رد من الذكاء الاصطناعي.",
+data.reply || "لم يصل رد من الذكاء الاصطناعي.",
 "ai"
 );
 
 }else{
 
-let errorMessage =
-"⚠️ تعذر الحصول على رد من الذكاء الاصطناعي حاليًا.";
-
-if(data && data.error){
-
-errorMessage +=
-"\n" +
-data.error;
-
-}
-
+if(!bubble){
 addAIMessage(
-errorMessage,
+"⚠️ تعذر الحصول على رد من الذكاء الاصطناعي حاليًا." + (data && data.error ? "\n" + data.error : ""),
 "ai"
 );
+}
 
 }
 
-}catch(error){
+}catch(fallbackError){
 
-console.error(
-"SAWWIQ AI ERROR:",
-error
-);
+clearLoading();
 
-const loading =
-document.getElementById(
-loadingId
-);
-
-if(loading){
-
-loading.remove();
-
-}
-
+if(!bubble){
 addAIMessage(
-
 "⚠️ حدث خطأ أثناء الاتصال بمساعد سَوِّق.\nحاول مرة أخرى بعد قليل.",
-
 "ai"
-
 );
+}
+
+}
 
 }
 
@@ -4601,7 +4725,205 @@ return response;
 };
 })();
 
+/* =========================
+   الخدمات الإبداعية
+   الأسعار بتيجي من السيرفر (مصدر واحد) — مفيش أسعار مكتوبة هنا.
+========================= */
+
+let creativeCatalog = null;
+let creativeSelected = null;
+
+function isCreativeOrder(order){
+  return String(order && order.packageKey || "").indexOf("creative:") === 0;
+}
+
+function creativeStatusClass(status){
+  const value = String(status || "");
+  if(value.indexOf("مكتمل") >= 0) return "badge";
+  return "badge";
+}
+
+async function loadCreativeServices(force){
+  const grid = document.getElementById("creativeGrid");
+  if(creativeCatalog && !force){
+    renderCreativeServices();
+    return;
+  }
+  if(grid) grid.innerHTML = '<div class="creative-card"><p>جاري تحميل الخدمات...</p></div>';
+  try{
+    const response = await fetch(API_BASE + "/api/creative/services");
+    const data = await response.json().catch(function(){ return null; });
+    if(!response.ok || !data || !data.success || !Array.isArray(data.services)){
+      throw new Error("تعذر تحميل الخدمات.");
+    }
+    creativeCatalog = data.services;
+    renderCreativeServices();
+  }catch(error){
+    if(grid) grid.innerHTML = '<div class="creative-card"><p>تعذر تحميل الخدمات والأسعار حاليًا. حدّث الصفحة وحاول تاني.</p></div>';
+  }
+}
+
+function renderCreativeServices(){
+  const grid = document.getElementById("creativeGrid");
+  if(!grid || !creativeCatalog) return;
+  grid.innerHTML = creativeCatalog.map(function(service){
+    const tiers = service.tiers.map(function(tier){
+      const selected = creativeSelected && creativeSelected.serviceKey === service.key && creativeSelected.tierKey === tier.key;
+      return `
+      <div class="tier ${selected ? "selected" : ""}" onclick="selectCreativeTier('${service.key}','${tier.key}')">
+        <div>
+          <div class="tier-name">${escapeHTML(tier.name)}</div>
+          <div class="tier-meta">${escapeHTML(tier.details || "")} · ${escapeHTML(tier.delivery || "")}</div>
+        </div>
+        <div class="tier-price">$${Number(tier.price).toFixed(0)}</div>
+      </div>`;
+    }).join("");
+    const includes = (service.includes || []).map(function(item){
+      return `<li>${escapeHTML(item)}</li>`;
+    }).join("");
+    return `
+    <div class="creative-card">
+      <h3>${escapeHTML(service.name)}</h3>
+      <p>${escapeHTML(service.description)}</p>
+      <ul class="creative-includes">${includes}</ul>
+      ${tiers}
+    </div>`;
+  }).join("");
+}
+
+function findCreativeTier(serviceKey, tierKey){
+  if(!creativeCatalog) return null;
+  const service = creativeCatalog.find(function(item){ return item.key === serviceKey; });
+  if(!service) return null;
+  const tier = service.tiers.find(function(item){ return item.key === tierKey; });
+  if(!tier) return null;
+  return { service: service, tier: tier };
+}
+
+function selectCreativeTier(serviceKey, tierKey){
+  creativeSelected = { serviceKey: serviceKey, tierKey: tierKey };
+  renderCreativeServices();
+  const card = document.getElementById("creativeOrderCard");
+  if(card) card.style.display = "block";
+  updateCreativeSummary();
+  if(card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function updateCreativeSummary(){
+  const box = document.getElementById("creativeSummary");
+  if(!box) return;
+  if(!creativeSelected){
+    box.textContent = "اختار خدمة وفئة من فوق الأول.";
+    return;
+  }
+  const found = findCreativeTier(creativeSelected.serviceKey, creativeSelected.tierKey);
+  if(!found){
+    box.textContent = "اختار خدمة وفئة من فوق الأول.";
+    return;
+  }
+  box.innerHTML = `
+  الخدمة: <strong>${escapeHTML(found.service.name)}</strong><br>
+  الفئة: <strong>${escapeHTML(found.tier.name)}</strong><br>
+  السعر: <strong>$${Number(found.tier.price).toFixed(2)}</strong><br>
+  مدة التسليم: ${escapeHTML(found.tier.delivery || "")}
+  `;
+  const country = document.getElementById("creativeCountry");
+  if(country && !country.value && currentUser && currentUser.country) country.value = currentUser.country;
+}
+
+function creativeNote(text){
+  const box = document.getElementById("creativeNote");
+  if(!box) return;
+  box.textContent = text || "";
+}
+
+async function submitCreativeOrder(){
+  if(!currentUser){
+    alert("سجّل الدخول الأول عشان تطلب خدمة.");
+    openAuthModal("login");
+    return;
+  }
+  if(!creativeSelected){
+    creativeNote("اختار الخدمة والفئة الأول.");
+    return;
+  }
+  const brand = String(document.getElementById("creativeBrand").value || "").trim();
+  const brief = String(document.getElementById("creativeBrief").value || "").trim();
+  const referenceUrl = String(document.getElementById("creativeRef").value || "").trim();
+  const country = String(document.getElementById("creativeCountry").value || "").trim();
+
+  if(brand.length < 2){ creativeNote("اكتب اسم النشاط."); return; }
+  if(brief.length < 20){ creativeNote("اكتب تفاصيل الطلب (20 حرف على الأقل)."); return; }
+  if(!country){ creativeNote("حدد الدولة."); return; }
+
+  const button = document.getElementById("creativeSubmit");
+  if(button){ button.disabled = true; button.textContent = "جاري إرسال الطلب..."; }
+  creativeNote("");
+  try{
+    const response = await fetch(API_BASE + "/api/creative/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
+      body: JSON.stringify({
+        serviceKey: creativeSelected.serviceKey,
+        tierKey: creativeSelected.tierKey,
+        brandName: brand,
+        brief: brief,
+        referenceUrl: referenceUrl,
+        country: country
+      })
+    });
+    const data = await response.json().catch(function(){ return null; });
+    if(response.status === 401){
+      forceLogout();
+      throw new Error("الجلسة انتهت. سجّل الدخول من جديد.");
+    }
+    if(!response.ok || !data || !data.success || !data.order){
+      throw new Error((data && data.error) || "تعذر إرسال الطلب.");
+    }
+    const order = data.order;
+    userOrders.push(order);
+    localStorage.setItem("sawwiq_orders", JSON.stringify(userOrders));
+    creativeNote("");
+    document.getElementById("creativeBrand").value = "";
+    document.getElementById("creativeBrief").value = "";
+    document.getElementById("creativeRef").value = "";
+    document.getElementById("creativeOrderCard").style.display = "none";
+    creativeSelected = null;
+    renderCreativeServices();
+    alert("تم إرسال طلبك ✅\n\nرقم الطلب: #" + order.id + "\nالخدمة: " + order.package + "\nالسعر: $" + Number(order.budget).toFixed(2) + "\n\nتقدر تتابع الحالة من لوحة حسابك.");
+    navigate("dashboard");
+  }catch(error){
+    creativeNote(error.message || "تعذر إرسال الطلب.");
+  }finally{
+    if(button){ button.disabled = false; button.textContent = "إرسال الطلب"; }
+  }
+}
+
+function renderCreativeOrders(){
+  const tbody = document.getElementById("creativeOrdersTable");
+  if(!tbody) return;
+  const list = (userOrders || []).filter(isCreativeOrder);
+  if(!currentUser || !list.length){
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty">' +
+      (currentUser ? "لا توجد طلبات خدمات إبداعية حتى الآن." : "سجّل الدخول لعرض طلباتك.") +
+      "</div></td></tr>";
+    return;
+  }
+  tbody.innerHTML = list.map(function(order){
+    return `
+    <tr>
+      <td>#${order.id}</td>
+      <td>${escapeHTML(order.package || "خدمة إبداعية")}</td>
+      <td>$${Number(order.budget).toFixed(2)}</td>
+      <td><span class="badge">${escapeHTML(order.status)}</span></td>
+    </tr>`;
+  }).join("");
+}
+
 function initializeApp(){
+
+// تنبيه مبكر للسيرفر: أول رسالة للمساعد بعد فتح الموقع ماتستناش فتح الاتصال من الصفر
+warmApi(true);
 
 refreshMailStatus();
 
