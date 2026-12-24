@@ -1079,7 +1079,9 @@ app.post("/api/studio/render", requireOwner, async (req, res) => {
       sub: String(body.sub || "").slice(0, 120),
       items: Array.isArray(body.items) ? body.items.map((item) => String(item).slice(0, 30)) : [],
       ctaLines: Array.isArray(body.ctaLines) ? body.ctaLines.map((item) => String(item).slice(0, 40)) : undefined,
-      colors: body.colors && typeof body.colors === "object" ? body.colors : undefined
+      colors: body.colors && typeof body.colors === "object" ? body.colors : undefined,
+      // مدة الفيديو بالثواني (5-90) — الاستوديو الحر بيختار طول الفيديو
+      targetSeconds: Math.min(Math.max(Number(body.seconds) || 0, 0), 90)
     });
     return res.status(202).json({ success: true, job });
   } catch (error) {

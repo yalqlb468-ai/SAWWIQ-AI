@@ -1901,6 +1901,14 @@ onclick="logout()"
 <label>سطر الختام (بينهم فاصلة)</label>
 <input id="studioCta" placeholder="اطلب, دلوقتي">
 </div>
+<div class="creative-form-row">
+<label>مدة الفيديو</label>
+<select id="studioSeconds" style="width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1;font-family:inherit">
+<option value="15">15 ثانية</option>
+<option value="30">30 ثانية</option>
+<option value="60">60 ثانية</option>
+</select>
+</div>
 <button class="btn btn-primary" id="studioStart" style="width:100%" onclick="startStudioRender()">ابدأ الإنتاج</button>
 <div class="meta-note" id="studioNote"></div>
 </div>
@@ -3030,7 +3038,8 @@ tagline: tagline,
 headline: String(document.getElementById("studioHeadline").value || "").trim(),
 sub: String(document.getElementById("studioSub").value || "").trim(),
 items: items,
-ctaLines: cta.length ? cta : undefined
+ctaLines: cta.length ? cta : undefined,
+seconds: Number(document.getElementById("studioSeconds") ? document.getElementById("studioSeconds").value : 0) || undefined
 })
 });
 const data = await response.json().catch(function(){ return null; });
