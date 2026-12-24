@@ -1,0 +1,89 @@
+{
+  "slug": "order-82162333",
+  "lang": "ar",
+  "canvas": {
+    "w": 1080,
+    "h": 1920,
+    "scale": 2,
+    "fps": 30
+  },
+  "transition": {
+    "duration": 0.6,
+    "types": [
+      "fade",
+      "smoothleft",
+      "fade",
+      "smoothright",
+      "fade"
+    ]
+  },
+  "motion": {
+    "text_in": 0.35,
+    "text_hold": 0.5,
+    "zoom": 0.06
+  },
+  "colors": {
+    "green": "#22c55e",
+    "green6": "#16a34a",
+    "green7": "#15803d",
+    "ink": "#050505",
+    "ink2": "#111827",
+    "text": "#172033",
+    "light": "#f5f7fb"
+  },
+  "font": {
+    "family": "Cairo",
+    "faces": "fonts/cairo-faces.css"
+  },
+  "logo": {
+    "icon": "assets/logo-icon.svg"
+  },
+  "brand": {
+    "name_ar": "متجر الرحلة",
+    "ai": "",
+    "pill": "SAWWIQ AI",
+    "tagline": "عطور أصلية، توصيل سريع، أسعار واضحة",
+    "domain": "",
+    "note": ""
+  },
+  "scenes": [
+    {
+      "id": 1,
+      "kind": "hero",
+      "theme": "dark",
+      "dur": 2.2,
+      "headline": "متجر الرحلة",
+      "sub": "عطور أصلية، توصيل سريع، أسعار واضحة"
+    },
+    {
+      "id": 2,
+      "kind": "cards",
+      "theme": "light",
+      "dur": 2.4,
+      "top": 690,
+      "items_top": 1330,
+      "line_top": 2240,
+      "headline": "ليه تختارنا",
+      "sub": "عطور أصلية، توصيل سريع، أسعار واضحة",
+      "items": [
+        "عطور أصلية",
+        "توصيل سريع",
+        "أسعار واضحة"
+      ]
+    },
+    {
+      "id": 3,
+      "kind": "cta",
+      "theme": "dark",
+      "dur": 2.2,
+      "lines": [
+        "اطلب",
+        "دلوقتي"
+      ]
+    }
+  ],
+  "audio": {
+    "files": [],
+    "delays_ms": []
+  }
+}

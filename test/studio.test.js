@@ -141,3 +141,53 @@ test("الاستوديو بيقول بصراحة لو الماكينة مش مت
   const status = await app.api("/api/studio/status");
   assert.equal(status.status, 401);
 });
+
+test("مسار كامل: طلب فيديو → إنتاج من الطلب → الفيديو يتضاف تلقائيًا → العميل يشوفه ويحمّله", async () => {
+  const admin = await adminSession();
+  const owner = await customerSession("owner3");
+  await app.api(`/api/admin/users/${owner.id}/role`, { method: "POST", token: admin, body: { role: "owner" } });
+  const ownerLogin = await app.api("/api/auth/login", { method: "POST", body: { email: owner.email, password: "CustPass12345!" } });
+
+  const customer = await customerSession("flow");
+  const order = await app.api("/api/creative/orders", {
+    method: "POST",
+    token: customer.token,
+    body: {
+      serviceKey: "video",
+      tierKey: "video15",
+      brandName: "متجر الرحلة",
+      brief: "عطور أصلية، توصيل سريع، أسعار واضحة",
+      country: "ليبيا"
+    }
+  });
+  assert.equal(order.status, 201, order.text);
+  const orderId = order.json.order.id;
+
+  const started = await app.api(`/api/studio/orders/${orderId}/render`, { method: "POST", token: ownerLogin.json.token });
+  assert.equal(started.status, 202, started.text);
+  const jobId = started.json.job.id;
+
+  let job = null;
+  for (let i = 0; i < 45; i += 1) {
+    await sleep(2000);
+    const poll = await app.api(`/api/studio/jobs/${jobId}`, { token: ownerLogin.json.token });
+    job = poll.json.job;
+    if (job.status === "done" || job.status === "failed") break;
+  }
+  assert.equal(job.status, "done", `المهمة: ${job.status} ${job.error || ""}`);
+
+  // الملف اتضاف للطلب أوتوماتيك من غير أي خطوة يدوية
+  let files = [];
+  for (let i = 0; i < 10; i += 1) {
+    const listed = await app.api(`/api/orders/${orderId}/deliverables`, { token: customer.token });
+    files = listed.json.files || [];
+    if (files.length) break;
+    await sleep(1000);
+  }
+  assert.equal(files.length, 1, "فيديو واحد اتضاف للطلب");
+  assert.equal(files[0].mime, "video/mp4");
+
+  const download = await fetch(app.base + files[0].downloadUrl);
+  const buffer = Buffer.from(await download.arrayBuffer());
+  assert.ok(buffer.length > 50000, `الحجم: ${buffer.length}`);
+});

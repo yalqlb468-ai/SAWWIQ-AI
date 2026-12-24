@@ -119,7 +119,7 @@ function templateConfig(overrides) {
   };
 }
 
-export async function startRender(input) {
+export async function startRender(input, hooks = {}) {
   const status = await machineStatus();
   if (!status.available) {
     const error = new Error("machine_unavailable");
@@ -198,6 +198,14 @@ export async function startRender(input) {
       job.step = "done";
       job.finishedAt = new Date().toISOString();
       log(`done ${info.size} bytes`);
+      if (typeof hooks.onDone === "function") {
+        try {
+          const extra = await hooks.onDone({ job, outputPath, size: info.size });
+          if (extra) job.attached = extra;
+        } catch (hookError) {
+          log(`attach failed: ${String(hookError && hookError.message).slice(0, 120)}`);
+        }
+      }
     } catch (error) {
       job.status = "failed";
       job.step = "failed";

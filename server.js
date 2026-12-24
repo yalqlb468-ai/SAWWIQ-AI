@@ -1094,6 +1094,69 @@ app.post("/api/studio/render", requireOwner, async (req, res) => {
   }
 });
 
+// إنتاج فيديو لطلب خدمة إبداعية بضغطة واحدة: يقرأ الطلب، يبني الإعداد،
+// يشغّل الماكينة، ولما يخلص بيربط الفيديو بالطلب أوتوماتيك.
+app.post("/api/studio/orders/:orderCode/render", requireOwner, async (req, res) => {
+  try {
+    const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
+    const order = Array.isArray(rows) ? rows[0] : null;
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    if (!isCreativeOrder(order)) {
+      return res.status(400).json({ success: false, error: "الإنتاج التلقائي لطلبات الخدمات الإبداعية بس." });
+    }
+
+    const nameParts = String(order.activity_name || "").split(" — ");
+    const brand = (nameParts[0] || "العميل").slice(0, 60);
+    const brief = (nameParts.slice(1).join(" — ") || "").slice(0, 300);
+    const tier = String(order.package_key || "").split(":").pop();
+    const durations = { video15: 1.8, video30: 2.4, video60: 3.0 };
+    const sceneDur = durations[tier] || 2.2;
+
+    const items = brief
+      .split(/[،,.]/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 3 && part.length <= 30)
+      .slice(0, 3);
+    while (items.length < 3) items.push(["جودة", "سرعة", "سعر مناسب"][items.length]);
+
+    const job = await startRender(
+      {
+        slug: `order-${order.order_code}`,
+        brandName: brand,
+        tagline: brief.slice(0, 120) || "خدمة من سَوِّق",
+        headline: "ليه تختارنا",
+        sub: brief.slice(0, 120),
+        items,
+        ctaLines: ["اطلب", "دلوقتي"]
+      },
+      {
+        onDone: async ({ outputPath, size }) => {
+          const { readFile } = await import("node:fs/promises");
+          const buffer = await readFile(outputPath);
+          const file = await saveDeliverable(order.order_code, {
+            name: `${brand}-${order.order_code}.mp4`,
+            mime: "video/mp4",
+            buffer
+          });
+          console.log("[studio] auto_attached", JSON.stringify({ order: order.order_code, size }));
+          return { fileId: file.id, size };
+        }
+      }
+    );
+    return res.status(202).json({ success: true, job, order: order.order_code });
+  } catch (error) {
+    if (error && error.message === "machine_unavailable") {
+      return res.status(503).json({
+        success: false,
+        error: "ماكينة الإنتاج مش متاحة على السيرفر ده (محتاجة Chrome وFFmpeg وPython وNode).",
+        tools: error.detail || null
+      });
+    }
+    logError("studio_order_render_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر بدء الإنتاج." });
+  }
+});
+
 app.get("/api/studio/jobs/:jobId", requireOwner, (req, res) => {
   const job = getJob(req.params.jobId);
   if (!job) return res.status(404).json({ success: false, error: "المهمة غير موجودة." });
