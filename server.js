@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
 import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes } from "./deliverables.js";
+import { machineStatus, startRender, getJob, listJobs, readJobOutput } from "./studio.js";
 
 const app = express();
 
@@ -988,6 +989,138 @@ app.post("/api/orders", requireAuth, orderRateLimit, async (req, res) => {
   } catch (error) {
     console.error("Order creation failed. Check SUPABASE_URL format and database permissions.");
     return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
+  }
+});
+
+/* =========================
+   استوديو الإنتاج (ماكينة الفيديو)
+   متاح للمالك والأدمن بس — الحسابات العادية ممنوعة.
+========================= */
+
+// المالك: صلاحية مستقلة عن باقات العملاء، بتديله الاستوديو مجانًا
+async function requireOwner(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  const header = req.get("authorization") || "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  const session = token ? readToken(token) : null;
+  if (!session || !session.sub) {
+    return res.status(401).json({ success: false, error: "سجّل الدخول الأول." });
+  }
+  try {
+    const user = await fetchAuthUser(session.sub);
+    if (!user) return res.status(401).json({ success: false, error: "الجلسة غير صالحة." });
+    const sec = securityMeta(user);
+    const epochOk = Number(session.ver || 0) === Number(sec.session_epoch || 0);
+    if (!epochOk) return res.status(401).json({ success: false, error: "الجلسة انتهت. سجّل الدخول من جديد." });
+    const role = String(sec.sawwiq_role || "customer");
+    if (role !== "owner" && role !== "admin") {
+      return res.status(403).json({ success: false, error: "الاستوديو متاح لحساب المالك أو الإدارة." });
+    }
+    req.studioUser = mapAuthUser(user);
+    return next();
+  } catch (error) {
+    logError("studio_auth_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر التحقق من الحساب." });
+  }
+}
+
+// الأدمن: تعيين صلاحية حساب (مالك / عميل)
+app.post("/api/admin/users/:userId/role", adminRateLimit, requireAdmin, async (req, res) => {
+  const role = String(req.body?.role || "");
+  if (!["owner", "customer"].includes(role)) {
+    return res.status(400).json({ success: false, error: "الصلاحية لازم تكون owner أو customer." });
+  }
+  try {
+    const user = await fetchAuthUser(req.params.userId);
+    if (!user) return res.status(404).json({ success: false, error: "الحساب غير موجود." });
+    const { ok, data } = await supabaseAuthRequest(
+      `admin/users/${encodeURIComponent(user.id)}`,
+      "PUT",
+      { app_metadata: { ...securityMeta(user), sawwiq_role: role } }
+    );
+    if (!ok || !data?.id) {
+      return res.status(500).json({ success: false, error: "تعذر تحديث الصلاحية." });
+    }
+    console.log("[admin] role_changed", JSON.stringify({ user: String(user.id).slice(0, 8), role }));
+    return res.json({ success: true, user: mapAuthUser(data) });
+  } catch (error) {
+    logError("role_change_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تحديث الصلاحية." });
+  }
+});
+
+app.get("/api/studio/status", requireOwner, async (req, res) => {
+  try {
+    const status = await machineStatus();
+    return res.json({ success: true, ...status, jobs: listJobs() });
+  } catch (error) {
+    logError("studio_status_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر قراءة حالة الاستوديو." });
+  }
+});
+
+app.post("/api/studio/render", requireOwner, async (req, res) => {
+  const body = req.body || {};
+  const brandName = String(body.brandName || "").trim();
+  const tagline = String(body.tagline || "").trim();
+  if (brandName.length < 2 || brandName.length > 60) {
+    return res.status(400).json({ success: false, error: "اكتب اسم العلامة (2-60 حرف)." });
+  }
+  if (tagline.length > 120) {
+    return res.status(400).json({ success: false, error: "الوصف طويل — 120 حرف كحد أقصى." });
+  }
+  try {
+    const job = await startRender({
+      slug: body.slug,
+      brandName,
+      tagline,
+      headline: String(body.headline || "").slice(0, 60),
+      sub: String(body.sub || "").slice(0, 120),
+      items: Array.isArray(body.items) ? body.items.map((item) => String(item).slice(0, 30)) : [],
+      ctaLines: Array.isArray(body.ctaLines) ? body.ctaLines.map((item) => String(item).slice(0, 40)) : undefined,
+      colors: body.colors && typeof body.colors === "object" ? body.colors : undefined
+    });
+    return res.status(202).json({ success: true, job });
+  } catch (error) {
+    if (error && error.message === "machine_unavailable") {
+      return res.status(503).json({
+        success: false,
+        error: "ماكينة الإنتاج مش متاحة على السيرفر ده (محتاجة Chrome وFFmpeg وPython وNode).",
+        tools: error.detail || null
+      });
+    }
+    logError("studio_render_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر بدء الإنتاج." });
+  }
+});
+
+app.get("/api/studio/jobs/:jobId", requireOwner, (req, res) => {
+  const job = getJob(req.params.jobId);
+  if (!job) return res.status(404).json({ success: false, error: "المهمة غير موجودة." });
+  return res.json({ success: true, job });
+});
+
+// ربط ناتج الإنتاج بطلب: بيتحفظ كملف تسليم للعميل
+app.post("/api/studio/jobs/:jobId/attach", requireOwner, async (req, res) => {
+  const orderCode = String(req.body?.orderCode || "").trim();
+  if (!orderCode) return res.status(400).json({ success: false, error: "حدد رقم الطلب." });
+  try {
+    const output = await readJobOutput(req.params.jobId);
+    if (!output) return res.status(409).json({ success: false, error: "الإنتاج لسه مخلصش أو فشل." });
+    const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(orderCode)}`);
+    if (!Array.isArray(rows) || !rows[0]) {
+      return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    }
+    const file = await saveDeliverable(orderCode, {
+      name: output.fileName,
+      mime: "video/mp4",
+      buffer: output.buffer
+    });
+    console.log("[studio] attached", JSON.stringify({ order: orderCode, size: file.size }));
+    return res.status(201).json({ success: true, file });
+  } catch (error) {
+    logError("studio_attach_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر ربط الملف بالطلب." });
   }
 });
 

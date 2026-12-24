@@ -1,0 +1,73 @@
+{
+  "slug": "test-mini",
+  "lang": "ar",
+  "canvas": {
+    "w": 1080,
+    "h": 1920,
+    "scale": 2,
+    "fps": 30
+  },
+  "transition": {
+    "duration": 0.6,
+    "types": [
+      "fade",
+      "smoothleft",
+      "fade",
+      "smoothright",
+      "fade"
+    ]
+  },
+  "motion": {
+    "text_in": 0.35,
+    "text_hold": 0.5,
+    "zoom": 0.06
+  },
+  "colors": {
+    "green": "#22c55e",
+    "green6": "#16a34a",
+    "green7": "#15803d",
+    "ink": "#050505",
+    "ink2": "#111827",
+    "text": "#172033",
+    "light": "#f5f7fb"
+  },
+  "font": {
+    "family": "Cairo",
+    "faces": "fonts/cairo-faces.css"
+  },
+  "logo": {
+    "icon": "assets/logo-icon.svg"
+  },
+  "brand": {
+    "name_ar": "سَوّق",
+    "ai": "AI",
+    "pill": "SAWWIQ AI",
+    "tagline": "منصّة عربية لإدارة الحملات الإعلانية",
+    "domain": "yalqlb468-ai.github.io/SAWWIQ-AI",
+    "note": "ميزانية الإعلان تُدفع مباشرة إلى Meta"
+  },
+  "scenes": [
+    {
+      "id": 1,
+      "kind": "hero",
+      "theme": "dark",
+      "dur": 1.5,
+      "headline": "سَوّق",
+      "sub": "منصّة عربية لإدارة الحملات الإعلانية"
+    },
+    {
+      "id": 6,
+      "kind": "cta",
+      "theme": "dark",
+      "dur": 1.5,
+      "lines": [
+        "ابدأ حملتك",
+        "اليوم"
+      ]
+    }
+  ],
+  "audio": {
+    "files": [],
+    "delays_ms": []
+  }
+}

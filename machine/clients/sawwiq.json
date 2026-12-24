@@ -1,0 +1,56 @@
+{
+  "slug": "sawwiq",
+  "lang": "ar",
+  "canvas": { "w": 1080, "h": 1920, "scale": 2, "fps": 30 },
+  "transition": { "duration": 0.6, "types": ["fade", "smoothleft", "fade", "smoothright", "fade"] },
+  "motion": { "text_in": 0.35, "text_hold": 0.5, "zoom": 0.06 },
+  "colors": {
+    "green": "#22c55e",
+    "green6": "#16a34a",
+    "green7": "#15803d",
+    "ink": "#050505",
+    "ink2": "#111827",
+    "text": "#172033",
+    "light": "#f5f7fb"
+  },
+  "font": { "family": "Cairo", "faces": "fonts/cairo-faces.css" },
+  "logo": { "icon": "assets/logo-icon.svg" },
+  "brand": {
+    "name_ar": "سَوّق",
+    "ai": "AI",
+    "pill": "SAWWIQ AI",
+    "tagline": "منصّة عربية لإدارة الحملات الإعلانية",
+    "domain": "yalqlb468-ai.github.io/SAWWIQ-AI",
+    "note": "ميزانية الإعلان تُدفع مباشرة إلى Meta"
+  },
+  "scenes": [
+    { "id": 1, "kind": "hero", "theme": "dark", "dur": 3.6,
+      "headline": "سَوّق", "sub": "منصّة عربية لإدارة الحملات الإعلانية" },
+    { "id": 2, "kind": "shot", "theme": "light", "dur": 4.4, "top": 300, "h1": 150,
+      "headline": "حلّل نشاطك", "sub": "وخلّي الذكاء الاصطناعي يجهّز حملتك",
+      "shot": "assets/captures/m1-hero.png",
+      "frame_top": 830, "frame_w": 900, "frame_h": 1980, "bar_h": 96,
+      "bar_label": "sawwiq · dashboard", "img_offset": -120 },
+    { "id": 3, "kind": "cards", "theme": "dark", "dur": 4.2, "top": 690, "items_top": 1330, "line_top": 2240,
+      "headline": "ست خدمات", "sub": "من التحليل إلى الحملة",
+      "items": ["تحليل", "إعلانات", "تصميمات", "فيديو", "كتابة إعلانية"] },
+    { "id": 4, "kind": "packages", "theme": "light", "dur": 4.4, "top": 300,
+      "headline": "باقات تناسب ميزانيتك", "sub": "عمولة سَوّق من 10% إلى 20% على ميزانية الإعلان",
+      "shot": "assets/captures/d5-packages.png",
+      "frame_top": 760, "bar_label": "sawwiq · packages", "img_offset": -140, "cards_top": 2270,
+      "packages": [
+        { "name": "البداية", "range": "50 – 90" },
+        { "name": "النمو", "range": "100 – 400", "featured": true },
+        { "name": "الاحتراف", "range": "500 – 1000" }
+      ] },
+    { "id": 5, "kind": "steps", "theme": "dark", "dur": 4.2, "top": 620, "items_top": 1320, "line_top": 2180,
+      "headline": "ثلاث خطوات", "sub": "وتنطلق حملتك",
+      "items": ["أنشئ حسابك", "حلّل نشاطك", "أطلق حملتك"] },
+    { "id": 6, "kind": "cta", "theme": "dark", "dur": 4.6,
+      "lines": ["ابدأ حملتك", "اليوم"] }
+  ],
+  "audio": {
+    "files": ["audio/s1.wav", "audio/s2.wav", "audio/s3.wav", "audio/s4.wav", "audio/s5.wav", "audio/s6.wav"],
+    "delays_ms": [300, 3700, 7500, 11000, 14900, 18400]
+  }
+}

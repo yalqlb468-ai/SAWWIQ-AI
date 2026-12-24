@@ -743,6 +743,10 @@ th,td{padding:7px 5px}
 🎨 خدمات إبداعية
 </button>
 
+<button id="studioNav" onclick="navigate('studio')" style="display:none">
+🎬 الاستوديو
+</button>
+
 </div>
 
 <button
@@ -1857,6 +1861,55 @@ onclick="logout()"
 
 </section>
 
+<section id="studio" class="page">
+
+<div class="section-title">
+<h2>🎬 استوديو الإنتاج</h2>
+<p>إنتاج فيديو إعلاني من ماكينة سَوِّق — متاح لحساب المالك والإدارة.</p>
+</div>
+
+<div class="card" style="margin-bottom:18px">
+<div class="creative-form-row">
+<label>اسم العلامة</label>
+<input id="studioBrand" maxlength="60" placeholder="مثال: متجر نور">
+</div>
+<div class="creative-form-row">
+<label>الوصف المختصر</label>
+<input id="studioTagline" maxlength="120" placeholder="عطور أصلية في طرابلس">
+</div>
+<div class="creative-form-row">
+<label>عنوان المشهد الثاني</label>
+<input id="studioHeadline" maxlength="60" placeholder="ليه تشتري مننا">
+</div>
+<div class="creative-form-row">
+<label>سطر تحت العنوان</label>
+<input id="studioSub" maxlength="120" placeholder="أصلية · توصيل سريع · أسعار واضحة">
+</div>
+<div class="creative-form-row">
+<label>نقاط الخدمة (بينهم فاصلة)</label>
+<input id="studioItems" placeholder="عطور أصلية, توصيل 24 ساعة, أسعار واضحة">
+</div>
+<div class="creative-form-row">
+<label>سطر الختام (بينهم فاصلة)</label>
+<input id="studioCta" placeholder="اطلب, دلوقتي">
+</div>
+<button class="btn btn-primary" id="studioStart" style="width:100%" onclick="startStudioRender()">ابدأ الإنتاج</button>
+<div class="meta-note" id="studioNote"></div>
+</div>
+
+<div class="card" id="studioJobCard" style="display:none">
+<h3>المهمة</h3>
+<div id="studioJobStatus" style="font-size:13.5px;color:#334155"></div>
+<pre id="studioJobLog" style="max-height:180px;overflow:auto;background:#0f172a;color:#cbd5e1;border-radius:10px;padding:10px;font-size:11px;direction:ltr;text-align:left"></pre>
+<div class="creative-form-row" style="margin-top:10px">
+<label>رقم الطلب لربط الفيديو بيه</label>
+<input id="studioOrderCode" placeholder="مثال: 51250890">
+</div>
+<button class="btn btn-success" id="studioAttach" style="width:100%" onclick="attachStudioJob()">اربط الفيديو بالطلب</button>
+</div>
+
+</section>
+
 <section id="assistant" class="page">
 
 <div class="section-title">
@@ -2894,6 +2947,114 @@ navigate("home");
 }
 
 
+/* =========================
+   استوديو الإنتاج (مالك/أدمن)
+========================= */
+
+let studioJobId = null;
+let studioTimer = null;
+
+function studioNote(text){
+const box = document.getElementById("studioNote");
+if(box) box.textContent = text || "";
+}
+
+function updateStudioVisibility(){
+const nav = document.getElementById("studioNav");
+const role = currentUser && currentUser.role;
+const allowed = role === "owner" || role === "admin";
+if(nav) nav.style.display = allowed ? "" : "none";
+}
+
+async function startStudioRender(){
+const brand = String(document.getElementById("studioBrand").value || "").trim();
+const tagline = String(document.getElementById("studioTagline").value || "").trim();
+if(brand.length < 2){ studioNote("اكتب اسم العلامة."); return; }
+
+const items = String(document.getElementById("studioItems").value || "")
+.split(",").map(function(item){ return item.trim(); }).filter(Boolean).slice(0, 5);
+const cta = String(document.getElementById("studioCta").value || "")
+.split(",").map(function(item){ return item.trim(); }).filter(Boolean).slice(0, 2);
+
+const button = document.getElementById("studioStart");
+if(button){ button.disabled = true; button.textContent = "جاري بدء الإنتاج..."; }
+studioNote("");
+try{
+const response = await fetch(API_BASE + "/api/studio/render", {
+method: "POST",
+headers: {"Content-Type": "application/json", "Authorization": "Bearer " + authToken},
+body: JSON.stringify({
+brandName: brand,
+tagline: tagline,
+headline: String(document.getElementById("studioHeadline").value || "").trim(),
+sub: String(document.getElementById("studioSub").value || "").trim(),
+items: items,
+ctaLines: cta.length ? cta : undefined
+})
+});
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success){
+throw new Error((data && data.error) || "تعذر بدء الإنتاج.");
+}
+studioJobId = data.job.id;
+document.getElementById("studioJobCard").style.display = "block";
+studioNote("المهمة بدأت. الإنتاج بياخد من دقيقة لدقيقتين.");
+pollStudioJob();
+}catch(error){
+studioNote(error.message || "تعذر بدء الإنتاج.");
+}finally{
+if(button){ button.disabled = false; button.textContent = "ابدأ الإنتاج"; }
+}
+}
+
+async function pollStudioJob(){
+if(!studioJobId) return;
+if(studioTimer) clearTimeout(studioTimer);
+try{
+const response = await fetch(API_BASE + "/api/studio/jobs/" + encodeURIComponent(studioJobId), {
+headers: {"Authorization": "Bearer " + authToken}
+});
+const data = await response.json().catch(function(){ return null; });
+if(response.ok && data && data.success){
+const job = data.job;
+const statusBox = document.getElementById("studioJobStatus");
+const logBox = document.getElementById("studioJobLog");
+const labels = {config: "تجهيز الإعداد", scenes: "توليد المشاهد", render: "رسم الصور", encode: "تجميع الفيديو", done: "خلص", failed: "فشل"};
+if(statusBox) statusBox.textContent = (labels[job.step] || job.step) + (job.output ? " · " + Math.round(job.output.size / 1024) + " كيلو" : "") + (job.error ? " · " + job.error : "");
+if(logBox) logBox.textContent = (job.log || []).join("\n");
+if(job.status === "done"){
+studioNote("الفيديو جاهز. حط رقم الطلب واربطه.");
+} else if(job.status === "failed"){
+studioNote("الإنتاج فشل: " + (job.error || ""));
+} else {
+studioTimer = setTimeout(pollStudioJob, 2500);
+}
+}
+}catch(error){
+studioTimer = setTimeout(pollStudioJob, 4000);
+}
+}
+
+async function attachStudioJob(){
+const orderCode = String(document.getElementById("studioOrderCode").value || "").trim();
+if(!studioJobId){ studioNote("مفيش مهمة جاهزة."); return; }
+if(!orderCode){ studioNote("اكتب رقم الطلب."); return; }
+try{
+const response = await fetch(API_BASE + "/api/studio/jobs/" + encodeURIComponent(studioJobId) + "/attach", {
+method: "POST",
+headers: {"Content-Type": "application/json", "Authorization": "Bearer " + authToken},
+body: JSON.stringify({ orderCode: orderCode })
+});
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success){
+throw new Error((data && data.error) || "تعذر ربط الفيديو بالطلب.");
+}
+studioNote("اتربط بالطلب #" + orderCode + " — العميل هيلاقيه في ملفاته.");
+}catch(error){
+studioNote(error.message || "تعذر ربط الفيديو بالطلب.");
+}
+}
+
 function updateAuthUI(){
 
 const button = document.getElementById("authButton");
@@ -2913,6 +3074,8 @@ const passwordCard = document.getElementById("passwordCard");
 if(passwordCard){
 passwordCard.style.display = currentUser ? "block" : "none";
 }
+
+updateStudioVisibility();
 
 }
 
