@@ -128,13 +128,24 @@ export async function startRender(input, hooks = {}) {
   }
 
   const slug = cleanSlug(input.slug || input.brandName);
-  const scenes = Array.isArray(input.scenes) && input.scenes.length
+  let scenes = Array.isArray(input.scenes) && input.scenes.length
     ? input.scenes.slice(0, 6)
     : [
         { id: 1, kind: "hero", theme: "dark", dur: 2.2, headline: input.brandName || "علامتك", sub: input.tagline || "" },
         { id: 2, kind: "cards", theme: "light", dur: 2.4, top: 690, items_top: 1330, line_top: 2240, headline: input.headline || "خدماتنا", sub: input.sub || "", items: (input.items || []).slice(0, 5) },
         { id: 3, kind: "cta", theme: "dark", dur: 2.2, lines: input.ctaLines || ["ابدأ", "اليوم"] }
       ];
+
+  // مدة الفيديو تتبع الباقة: 15 / 30 / 60 ثانية. بنوزّع المدة على المشاهد
+  // بدل ما كل الباقات تطلع نفس الطول.
+  const target = Number(input.targetSeconds) || 0;
+  if (target >= 5) {
+    const total = scenes.reduce((sum, scene) => sum + (Number(scene.dur) || 0), 0) || scenes.length;
+    scenes = scenes.map((scene) => ({
+      ...scene,
+      dur: Math.round(((Number(scene.dur) || total / scenes.length) / total) * target * 10) / 10
+    }));
+  }
 
   const config = templateConfig({
     slug,

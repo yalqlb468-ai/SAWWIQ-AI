@@ -5,7 +5,7 @@ import { randomInt, timingSafeEqual, randomBytes, scryptSync, createHmac } from 
 import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
-import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes } from "./deliverables.js";
+import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes, readRevision, writeRevision } from "./deliverables.js";
 import { machineStatus, startRender, getJob, listJobs, readJobOutput } from "./studio.js";
 
 const app = express();
@@ -1110,8 +1110,9 @@ app.post("/api/studio/orders/:orderCode/render", requireOwner, async (req, res) 
     const brand = (nameParts[0] || "العميل").slice(0, 60);
     const brief = (nameParts.slice(1).join(" — ") || "").slice(0, 300);
     const tier = String(order.package_key || "").split(":").pop();
-    const durations = { video15: 1.8, video30: 2.4, video60: 3.0 };
-    const sceneDur = durations[tier] || 2.2;
+    // مدة الباقة نفسها (ثانية) — الماكينة بتوزّعها على المشاهد.
+    const durations = { video15: 15, video30: 30, video60: 60 };
+    const targetSeconds = durations[tier] || 0;
 
     const items = brief
       .split(/[،,.]/)
@@ -1128,7 +1129,8 @@ app.post("/api/studio/orders/:orderCode/render", requireOwner, async (req, res) 
         headline: "ليه تختارنا",
         sub: brief.slice(0, 120),
         items,
-        ctaLines: ["اطلب", "دلوقتي"]
+        ctaLines: ["اطلب", "دلوقتي"],
+        targetSeconds
       },
       {
         onDone: async ({ outputPath, size }) => {
@@ -1139,6 +1141,7 @@ app.post("/api/studio/orders/:orderCode/render", requireOwner, async (req, res) 
             mime: "video/mp4",
             buffer
           });
+          await closeRevisionIfRequested(order.order_code, file.id);
           console.log("[studio] auto_attached", JSON.stringify({ order: order.order_code, size }));
           return { fileId: file.id, size };
         }
@@ -1183,6 +1186,7 @@ app.post("/api/studio/jobs/:jobId/attach", requireOwner, async (req, res) => {
       mime: "video/mp4",
       buffer: output.buffer
     });
+    await closeRevisionIfRequested(orderCode, file.id);
     console.log("[studio] attached", JSON.stringify({ order: orderCode, size: file.size }));
     return res.status(201).json({ success: true, file });
   } catch (error) {
@@ -1200,6 +1204,24 @@ app.post("/api/studio/jobs/:jobId/attach", requireOwner, async (req, res) => {
 function signDownload(orderCode, fileId, expiresAt) {
   const payload = `${orderCode}.${fileId}.${expiresAt}`;
   return createHmac("sha256", SESSION_SECRET).update(`dl:${payload}`).digest("base64url");
+}
+
+// التعديل الواحد: بيتقفل تلقائيًا أول ما ملف جديد يتضاف للطلب بعد الطلب.
+async function closeRevisionIfRequested(orderCode, fileId) {
+  const revision = await readRevision(orderCode);
+  if (!revision || revision.status !== "requested") return null;
+  const closed = await writeRevision(orderCode, {
+    ...revision,
+    status: "done",
+    fileId: fileId || null,
+    doneAt: new Date().toISOString()
+  });
+  await supabaseOrdersRequest(
+    `orders?order_code=eq.${encodeURIComponent(orderCode)}`,
+    "PATCH",
+    { status: "جاهز للمراجعة 👀", updated_at: new Date().toISOString() }
+  ).catch(() => null);
+  return closed;
 }
 
 function downloadUrl(orderCode, fileId) {
@@ -1221,16 +1243,77 @@ app.get("/api/orders/:orderCode/deliverables", requireAuth, async (req, res) => 
     const order = await ownOrder(req.params.orderCode, req.user.id);
     if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
     const files = await listDeliverables(order.order_code);
+    const revision = await readRevision(order.order_code);
     return res.json({
       success: true,
       files: files.map((file) => ({
         ...file,
         downloadUrl: downloadUrl(order.order_code, file.id)
-      }))
+      })),
+      revision: revision
+        ? {
+            used: true,
+            status: revision.status,
+            notes: revision.notes,
+            requestedAt: revision.requestedAt,
+            doneAt: revision.doneAt || null
+          }
+        : { used: false, available: files.length > 0 }
     });
   } catch (error) {
     logError("deliverables_list_failed", error);
     return res.status(500).json({ success: false, error: "تعذر تحميل قائمة الملفات." });
+  }
+});
+
+// العميل: طلب التعديل الواحد على طلب إبداعي (مرة واحدة بس لكل طلب)
+app.post("/api/orders/:orderCode/revision", requireAuth, orderRateLimit, async (req, res) => {
+  try {
+    const order = await ownOrder(req.params.orderCode, req.user.id);
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    if (!isCreativeOrder(order)) {
+      return res.status(400).json({ success: false, error: "التعديل متاح لطلبات الخدمات الإبداعية بس." });
+    }
+    const files = await listDeliverables(order.order_code);
+    if (!files.length) {
+      return res.status(409).json({ success: false, error: "مفيش نسخة جاهزة تتعدل لسه." });
+    }
+    const existing = await readRevision(order.order_code);
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        error: existing.status === "requested"
+          ? "طلب التعديل مسجل وبيتنفذ حاليًا."
+          : "التعديل المتاح استخدم خلاص — الطلب بياخد تعديل واحد."
+      });
+    }
+    const notes = String((req.body && req.body.notes) || "").trim();
+    if (notes.length < 10) {
+      return res.status(400).json({ success: false, error: "اكتب المطلوب تعديله (10 أحرف على الأقل)." });
+    }
+    if (notes.length > 600) {
+      return res.status(400).json({ success: false, error: "الملاحظات طويلة — 600 حرف كحد أقصى." });
+    }
+    const revision = await writeRevision(order.order_code, {
+      status: "requested",
+      notes,
+      requestedAt: new Date().toISOString(),
+      requestedBy: req.user.id,
+      fileIdAtRequest: files[files.length - 1].id
+    });
+    await supabaseOrdersRequest(
+      `orders?order_code=eq.${encodeURIComponent(order.order_code)}`,
+      "PATCH",
+      { status: "تعديلات مطلوبة ✏️", updated_at: new Date().toISOString() }
+    ).catch(() => null);
+    console.log("[revision] requested", JSON.stringify({ order: order.order_code, length: notes.length }));
+    return res.status(201).json({
+      success: true,
+      revision: { used: true, status: revision.status, notes: revision.notes, requestedAt: revision.requestedAt }
+    });
+  } catch (error) {
+    logError("revision_request_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تسجيل طلب التعديل." });
   }
 });
 
@@ -1297,6 +1380,7 @@ app.post(
       const name = decodeURIComponent(String(req.get("x-file-name") || ""));
       const mime = String(req.get("content-type") || "");
       const file = await saveDeliverable(orderCode, { name, mime, buffer: req.body });
+      await closeRevisionIfRequested(orderCode, file.id);
       console.log("[deliverables] uploaded", JSON.stringify({ order: orderCode, type: file.mime, size: file.size }));
       return res.status(201).json({ success: true, file });
     } catch (error) {

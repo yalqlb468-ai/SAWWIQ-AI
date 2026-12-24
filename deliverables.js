@@ -142,3 +142,27 @@ export async function deleteDeliverable(code, id) {
   await writeMeta(code, entries.filter((item) => item.id !== entry.id));
   return true;
 }
+
+/* ---------- التعديل الواحد ----------
+ * التعديل بيتخزن جنب ملفات الطلب في revision.json (نفس مشغّل التخزين)،
+ * عشان ما يحتاجش أي تغيير في قاعدة البيانات.
+ */
+function revisionPath(code) {
+  return path.join(orderDir(code), "revision.json");
+}
+
+export async function readRevision(code) {
+  try {
+    const raw = await readFile(revisionPath(code), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeRevision(code, data) {
+  await mkdir(orderDir(code), { recursive: true });
+  await writeFile(revisionPath(code), JSON.stringify(data, null, 2), "utf8");
+  return data;
+}
