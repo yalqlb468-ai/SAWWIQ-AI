@@ -1457,6 +1457,45 @@ app.get("/api/creative/services", async (req, res) => {
   });
 });
 
+// الإدارة: قائمة العملاء مع ملخص طلباتهم (أدمن بس)
+app.get("/api/admin/customers", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const { ok, data } = await supabaseAuthRequest("admin/users?page=1&per_page=200");
+    if (!ok || !Array.isArray(data?.users)) {
+      return res.status(502).json({ success: false, error: "تعذر قراءة حسابات العملاء." });
+    }
+    const orders = await supabaseOrdersRequest(
+      "orders?select=order_code,client_ref,customer_email,activity_name,package_key,status,budget,created_at&order=created_at.desc&limit=1000"
+    ).catch(() => []);
+    const rows = Array.isArray(orders) ? orders : [];
+    const customers = data.users.map((user) => {
+      const email = String(user.email || "").toLowerCase();
+      const mine = rows.filter(
+        (order) => String(order.client_ref || "") === String(user.id) ||
+          (!order.client_ref && String(order.customer_email || "").toLowerCase() === email)
+      );
+      const paid = mine
+        .filter((order) => /مكتمل|مدفوع|مؤكد/.test(String(order.status || "")))
+        .reduce((sum, order) => sum + (Number(order.budget) || 0), 0);
+      return {
+        id: user.id,
+        email,
+        role: String(user.app_metadata?.sawwiq_role || "customer"),
+        createdAt: user.created_at || null,
+        orders: mine.length,
+        creativeOrders: mine.filter((order) => String(order.package_key || "").startsWith("creative:")).length,
+        paid: Math.round(paid * 100) / 100,
+        lastOrderAt: mine.length ? mine[0].created_at : null
+      };
+    });
+    customers.sort((a, b) => String(b.lastOrderAt || b.createdAt || "").localeCompare(String(a.lastOrderAt || a.createdAt || "")));
+    return res.json({ success: true, total: customers.length, customers });
+  } catch (error) {
+    logError("admin_customers_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر قراءة العملاء." });
+  }
+});
+
 // الإدارة: قراءة الأسعار الفعلية (الأصل + أي تعديل)
 app.get("/api/admin/services", adminRateLimit, requireAdmin, async (req, res) => {
   try {

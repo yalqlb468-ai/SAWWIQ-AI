@@ -2084,6 +2084,12 @@ style="display:flex;align-items:end"
 
 </div>
 
+<div class="card" id="adminCustomersCard" style="display:none;margin-bottom:20px">
+<h3>👥 العملاء</h3>
+<p style="color:#64748b;font-size:13.5px;margin-bottom:10px">كل حساب مسجل، وعدد طلباته، وإجمالي المدفوع في الطلبات المكتملة، وآخر طلب. الشاشة دي للأدمن بس.</p>
+<div class="table-wrap"><table><thead><tr><th>البريد</th><th>الدور</th><th>الطلبات</th><th>خدمات</th><th>مدفوع</th><th>آخر طلب</th></tr></thead><tbody id="adminCustomersTable"></tbody></table></div>
+<div class="meta-note" id="adminCustomersNote"></div>
+</div>
 <div class="card" id="adminServicesCard" style="display:none;margin-bottom:20px">
 <h3>💵 أسعار الخدمات</h3>
 <p style="color:#64748b;font-size:13.5px;margin-bottom:10px">السعر اللي بيتحفظ هنا هو اللي العميل بيشوفه وبيتدفع عليه في الطلبات الجديدة. التعديل بيتم على السيرفر، والكتالوج الأصلي بيفضل مرجع.</p>
@@ -3433,6 +3439,11 @@ o.customer === currentUser.name
 
 );
 
+}).filter(function(o){
+
+// طلبات الخدمات الإبداعية ليها جدولها الخاص — مش حملات إعلانية
+return !isCreativeOrder(o);
+
 });
 
 return orders.length
@@ -3782,6 +3793,11 @@ o.customer === currentUser.name
 
 );
 
+}).filter(function(o){
+
+// طلبات الخدمات الإبداعية ليها جدولها الخاص — مش حملات إعلانية
+return !isCreativeOrder(o);
+
 });
 
 let budget = 0;
@@ -3921,6 +3937,38 @@ if(isAdminSession())return {"Content-Type":"application/json","Authorization":"B
 return {"Content-Type":"application/json","x-sawwiq-admin-key":adminAccessKey};
 }
 
+// ===== قائمة العملاء (أدمن بس) =====
+async function loadAdminCustomers(){
+const card = document.getElementById("adminCustomersCard");
+const tbody = document.getElementById("adminCustomersTable");
+const note = document.getElementById("adminCustomersNote");
+if(!card || !tbody) return;
+try{
+const response = await fetch(API_BASE + "/api/admin/customers", { headers: adminHeaders() });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة العملاء.");
+card.style.display = "block";
+if(!data.customers.length){
+tbody.innerHTML = '<tr><td colspan="6"><div class="empty">مفيش حسابات لسه.</div></td></tr>';
+return;
+}
+tbody.innerHTML = data.customers.map(function(c){
+const last = c.lastOrderAt ? new Date(c.lastOrderAt).toLocaleDateString("ar-LY") : "—";
+return '<tr>' +
+'<td style="font-size:12.5px">' + escapeHTML(c.email) + '</td>' +
+'<td>' + escapeHTML(c.role) + '</td>' +
+'<td>' + c.orders + '</td>' +
+'<td>' + c.creativeOrders + '</td>' +
+'<td>$' + Number(c.paid || 0).toFixed(2) + '</td>' +
+'<td style="font-size:12.5px">' + escapeHTML(last) + '</td>' +
+'</tr>';
+}).join("");
+}catch(error){
+card.style.display = "block";
+if(tbody) tbody.innerHTML = '<tr><td colspan="6"><div class="empty">' + escapeHTML(error.message || "تعذر قراءة العملاء.") + '</div></td></tr>';
+}
+}
+
 // ===== أسعار الخدمات من لوحة الإدارة =====
 let adminServicesCache = null;
 
@@ -4007,6 +4055,7 @@ if(isAdminSession()){
 try{
 await loadAdminOrders();
 await loadAdminServices();
+loadAdminCustomers();
 if(card)card.style.display="none";
 navigate("admin");
 renderAdmin();
@@ -4038,6 +4087,8 @@ localStorage.setItem("sawwiq_token",authToken);
 localStorage.setItem("sawwiq_user",JSON.stringify(currentUser));
 await loadAdminOrders();
 await loadAdminServices();
+loadAdminCustomers();
+updateAuthUI();
 const card=document.getElementById("adminLoginCard");
 if(card)card.style.display="none";
 renderAdmin();
@@ -5373,7 +5424,7 @@ function revisionBlock(orderId, revision){
 if(!orderId || !revision) return "";
 if(revision.used){
 if(revision.status === "requested"){
-return '<div class="rev-box"><div class="rev-state">✏️ طلب التعديل مسجل وبيتنفذ. ملاحظاتك: ' + escapeHTML(revision.notes || "") + '</div></div>';
+return '<div class="rev-box"><div class="rev-state">✏️ طلب التعديل مسجل — بيتنفذ وبيتراجع يدويًا، مش فوري. هتلاقي النسخة الجديدة هنا لما تخلص. ملاحظاتك: ' + escapeHTML(revision.notes || "") + '</div></div>';
 }
 return '<div class="rev-box"><div class="rev-state ok">✏️ التعديل اتنفذ — النسخة المعدّلة فوق.</div></div>';
 }
@@ -5383,6 +5434,7 @@ return '<div class="rev-box">' +
 '<div id="revForm-' + orderId + '" style="display:none;margin-top:10px">' +
 '<textarea id="revNotes-' + orderId + '" rows="3" maxlength="600" placeholder="اكتب اللي عايز يتعدل: العنوان، الترتيب، النص، الألوان..." style="width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1;font-family:inherit;font-size:14px"></textarea>' +
 '<button class="btn btn-primary" style="margin-top:8px" onclick="requestRevision(\'' + orderId + '\')">إرسال طلب التعديل</button>' +
+'<div style="font-size:12px;color:#64748b;margin-top:6px">التعديل الواحد بيتراجع ويتنفذ يدويًا — مش فوري.</div>' +
 '<div class="meta-note" id="revNote-' + orderId + '"></div>' +
 '</div></div>';
 }

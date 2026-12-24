@@ -88,3 +88,18 @@ test("الطلب الجديد بيسجل السعر المعدّل مش القد
   assert.equal(order.status, 201, order.text);
   assert.equal(order.json.order.budget, 30, `السعر المسجل: ${order.json.order.budget}`);
 });
+
+test("قائمة العملاء: أدمن بس، وفيها الحسابات وطلباتها", async () => {
+  const customer = await customerToken();
+  const denied = await app.api("/api/admin/customers", { token: customer });
+  assert.ok([401, 403].includes(denied.status), `مرفوض: ${denied.status}`);
+
+  const admin = await adminToken();
+  const res = await app.api("/api/admin/customers", { token: admin });
+  assert.equal(res.status, 200, res.text);
+  assert.ok(Array.isArray(res.json.customers), "قائمة");
+  assert.ok(res.json.customers.length >= 1, "في حسابات");
+  const withOrders = res.json.customers.find((c) => c.orders > 0);
+  assert.ok(withOrders, "في عميل عنده طلب");
+  assert.ok(withOrders.creativeOrders >= 1, "الطلب الإبداعي محسوب");
+});
