@@ -3706,6 +3706,11 @@ const card=document.getElementById("adminLoginCard");
 if(!isAdminSession()){
 // من غير جلسة إدارة: مفيش أي بيانات طلبات تفضل معروضة على الشاشة
 clearAdminPanel();
+// وتفريغ بيانات الدخول القديمة
+["adminEmailInput", "adminPasswordInput", "adminKeyInput"].forEach(function(id){
+const field = document.getElementById(id);
+if(field) field.value = "";
+});
 }
 if(isAdminSession()){
 try{
