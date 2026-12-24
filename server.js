@@ -5,6 +5,7 @@ import { randomInt, timingSafeEqual, randomBytes, scryptSync, createHmac } from 
 import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
+import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes } from "./deliverables.js";
 
 const app = express();
 
@@ -571,6 +572,11 @@ async function supabaseOrdersRequest(path, method = "GET", payload) {
   return data;
 }
 
+function pathExt(name) {
+  const match = String(name || "").match(/\.[A-Za-z0-9]{1,5}$/);
+  return match ? match[0] : "";
+}
+
 function mapOrder(row, options = {}) {
   const budget = Number(row.budget);
   const fee = Number(row.fee_amount);
@@ -982,6 +988,142 @@ app.post("/api/orders", requireAuth, orderRateLimit, async (req, res) => {
   } catch (error) {
     console.error("Order creation failed. Check SUPABASE_URL format and database permissions.");
     return res.status(500).json({ success: false, error: "تعذر حفظ الطلب حاليًا. حاول مرة أخرى." });
+  }
+});
+
+/* =========================
+   ملفات التسليم: الأدمن يرفع، والعميل يحمّل (بس ملفاته هو)
+========================= */
+
+// رابط تحميل موقّع قصير العمر: بيسمح بالتحميل الأصلي من المتصفح
+// (زر <a> عادي) من غير ما نحط توكن الجلسة في الـURL.
+function signDownload(orderCode, fileId, expiresAt) {
+  const payload = `${orderCode}.${fileId}.${expiresAt}`;
+  return createHmac("sha256", SESSION_SECRET).update(`dl:${payload}`).digest("base64url");
+}
+
+function downloadUrl(orderCode, fileId) {
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  const sig = signDownload(orderCode, fileId, expiresAt);
+  return `/api/orders/${encodeURIComponent(orderCode)}/deliverables/${encodeURIComponent(fileId)}/download?exp=${expiresAt}&sig=${sig}`;
+}
+
+async function ownOrder(orderCode, userId) {
+  const rows = await supabaseOrdersRequest(
+    `orders?order_code=eq.${encodeURIComponent(orderCode)}&client_ref=eq.${encodeURIComponent(userId)}`
+  );
+  return Array.isArray(rows) ? rows[0] : null;
+}
+
+// العميل: قائمة ملفات طلبه
+app.get("/api/orders/:orderCode/deliverables", requireAuth, async (req, res) => {
+  try {
+    const order = await ownOrder(req.params.orderCode, req.user.id);
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    const files = await listDeliverables(order.order_code);
+    return res.json({
+      success: true,
+      files: files.map((file) => ({
+        ...file,
+        downloadUrl: downloadUrl(order.order_code, file.id)
+      }))
+    });
+  } catch (error) {
+    logError("deliverables_list_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تحميل قائمة الملفات." });
+  }
+});
+
+// العميل: تحميل الملف نفسه بالرابط الموقّع
+app.get("/api/orders/:orderCode/deliverables/:fileId/download", async (req, res) => {
+  const { orderCode, fileId } = req.params;
+  const exp = Number(req.query.exp || 0);
+  const sig = String(req.query.sig || "");
+  if (!exp || Date.now() > exp) {
+    return res.status(403).json({ success: false, error: "الرابط انتهت صلاحيته. حدّث الصفحة وحاول تاني." });
+  }
+
+  // الرابط نفسه هو التصريح: موقّع بـHMAC وصالح 10 دقايق، وبيتصدر
+  // للعميل بس من مسار محمي بعد التأكد إن الطلب بتاعه.
+  const expected = signDownload(orderCode, fileId, exp);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(sig);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    return res.status(403).json({ success: false, error: "الرابط غير صالح." });
+  }
+
+  try {
+    const opened = await openDeliverable(orderCode, fileId);
+    if (!opened) return res.status(404).json({ success: false, error: "الملف غير موجود." });
+
+    res.set("Cache-Control", "private, no-store");
+    res.set("Content-Type", opened.entry.mime);
+    res.set("Content-Length", String(opened.entry.size));
+    res.set(
+      "Content-Disposition",
+      `attachment; filename="${opened.entry.id}${pathExt(opened.entry.name)}"; filename*=UTF-8''${encodeURIComponent(opened.entry.name)}`
+    );
+    return opened.stream().pipe(res);
+  } catch (error) {
+    logError("deliverable_download_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تحميل الملف." });
+  }
+});
+
+// الأدمن: قائمة ملفات أي طلب
+app.get("/api/admin/orders/:orderCode/deliverables", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const files = await listDeliverables(req.params.orderCode);
+    return res.json({ success: true, files, allowedTypes: allowedTypes() });
+  } catch (error) {
+    logError("admin_deliverables_list_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تحميل قائمة الملفات." });
+  }
+});
+
+// الأدمن: رفع ملف التسليم (جسم خام + اسم الملف في ترويسة)
+app.post(
+  "/api/admin/orders/:orderCode/deliverables",
+  adminRateLimit,
+  requireAdmin,
+  express.raw({ type: () => true, limit: "25mb" }),
+  async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || "");
+      const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(orderCode)}`);
+      if (!Array.isArray(rows) || !rows[0]) {
+        return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+      }
+      const name = decodeURIComponent(String(req.get("x-file-name") || ""));
+      const mime = String(req.get("content-type") || "");
+      const file = await saveDeliverable(orderCode, { name, mime, buffer: req.body });
+      console.log("[deliverables] uploaded", JSON.stringify({ order: orderCode, type: file.mime, size: file.size }));
+      return res.status(201).json({ success: true, file });
+    } catch (error) {
+      if (error && error.code === "unsupported_type") {
+        return res.status(400).json({ success: false, error: "نوع الملف غير مسموح (MP4, PNG, JPG, PDF, ZIP)." });
+      }
+      if (error && error.code === "too_large") {
+        return res.status(413).json({ success: false, error: "الملف أكبر من 25 ميجا." });
+      }
+      if (error && error.code === "empty_file") {
+        return res.status(400).json({ success: false, error: "الملف فاضي." });
+      }
+      logError("deliverable_upload_failed", error);
+      return res.status(500).json({ success: false, error: "تعذر رفع الملف." });
+    }
+  }
+);
+
+// الأدمن: حذف ملف
+app.delete("/api/admin/orders/:orderCode/deliverables/:fileId", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const removed = await deleteDeliverable(req.params.orderCode, req.params.fileId);
+    if (!removed) return res.status(404).json({ success: false, error: "الملف غير موجود." });
+    return res.json({ success: true });
+  } catch (error) {
+    logError("deliverable_delete_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر حذف الملف." });
   }
 });
 
