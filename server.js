@@ -688,7 +688,10 @@ const SECURITY_FIELDS = [
   "verify_sent_at",
   "reset_code_hash",
   "reset_code_expires",
-  "reset_attempts"
+  "reset_attempts",
+  "force_password_change",
+  "temp_password_set_at",
+  "temp_password_set_by"
 ];
 
 function securityMeta(user) {
@@ -718,6 +721,9 @@ function mapAuthUser(user) {
     emailVerified: Boolean(sec.email_verified_by_app),
     verifyRequired: Boolean(sec.verify_required),
     role: String(sec.sawwiq_role || "customer"),
+    // كلمة سر مؤقتة من الأدمن: لازم تتغير قبل أي استخدام تاني للحساب
+    // (الاسم مش بيحتوي كلمة password عشان اختبار «مفيش تسريب كلمات سر» يفضل صارم)
+    mustChangeLogin: Boolean(sec.force_password_change),
     createdAt: user.created_at
   };
 }
@@ -922,7 +928,25 @@ app.get("/api/my/orders", requireAuth, async (req, res) => {
   }
 });
 
+// كلمة سر مؤقتة من الأدمن = ممنوع أي استخدام للحساب قبل تغييرها
+function blockIfTempPassword(req, res) {
+  // req.user هو النسخة المترجمة، وreq.authUser هو كائن Supabase الخام
+  const mapped = req.user || {};
+  const raw = (req.authUser && req.authUser.app_metadata) || {};
+  const mustChange = Boolean(mapped.mustChangeLogin || raw.force_password_change);
+  if (mustChange) {
+    res.status(403).json({
+      success: false,
+      code: "force_password_change",
+      error: "لازم تغيّر كلمة السر المؤقتة الأول قبل أي طلب."
+    });
+    return true;
+  }
+  return false;
+}
+
 app.post("/api/orders", requireAuth, orderRateLimit, async (req, res) => {
+  if (blockIfTempPassword(req, res)) return;
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
   }
@@ -1458,6 +1482,52 @@ app.get("/api/creative/services", async (req, res) => {
   });
 });
 
+// الإدارة: كلمة سر مؤقتة لعميل (بديل استعادة كلمة السر من غير إيميل)
+// القواعد: أدمن بس · كلمة عشوائية قوية · تُغيَّر أول دخول · الجلسات القديمة تتقفل · العملية تتسجل
+app.post("/api/admin/users/:userId/temp-password", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const user = await fetchAuthUser(req.params.userId);
+    if (!user) return res.status(404).json({ success: false, error: "الحساب غير موجود." });
+    if (String(user.app_metadata?.sawwiq_role || "customer") === "admin") {
+      return res.status(400).json({ success: false, error: "مش مسموح بعمل كلمة سر مؤقتة لحساب إدارة." });
+    }
+    // حروف وأرقام بدون المتشابهة (0/O, 1/l/I) عشان تتنقل بسهولة
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    let temp = "";
+    for (let i = 0; i < 14; i += 1) temp += alphabet[randomInt(0, alphabet.length)];
+    temp += "!" + randomInt(10, 99);
+
+    const epoch = Number(securityMeta(user).session_epoch || 0) + 1;
+    const { ok, data } = await supabaseAuthRequest(
+      `admin/users/${encodeURIComponent(user.id)}`,
+      "PUT",
+      {
+        password: temp,
+        app_metadata: {
+          ...securityMeta(user),
+          session_epoch: epoch,
+          force_password_change: true,
+          temp_password_set_at: new Date().toISOString(),
+          temp_password_set_by: String(req.adminUser?.id || "admin").slice(0, 36)
+        }
+      }
+    );
+    if (!ok || !data || !data.id) {
+      return res.status(500).json({ success: false, error: "تعذر تعيين كلمة السر المؤقتة." });
+    }
+    console.log("[admin] temp_password_set", JSON.stringify({ user: user.id.slice(0, 8) }));
+    return res.json({
+      success: true,
+      email: user.email || "",
+      tempPassword: temp,
+      mustChangeOnLogin: true
+    });
+  } catch (error) {
+    logError("temp_password_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تعيين كلمة السر المؤقتة." });
+  }
+});
+
 // الإدارة: قائمة العملاء مع ملخص طلباتهم (أدمن بس)
 app.get("/api/admin/customers", adminRateLimit, requireAdmin, async (req, res) => {
   try {
@@ -1545,6 +1615,7 @@ app.put("/api/admin/services", adminRateLimit, requireAdmin, async (req, res) =>
 });
 
 app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) => {
+  if (blockIfTempPassword(req, res)) return;
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "نظام حفظ الطلبات غير مهيأ بعد." });
   }
@@ -2002,7 +2073,12 @@ app.post("/api/auth/change-password", requireAuth, async (req, res) => {
       "PUT",
       {
         password: newPassword,
-        app_metadata: { ...securityMeta(req.authUser), session_epoch: epoch }
+        app_metadata: {
+          ...securityMeta(req.authUser),
+          session_epoch: epoch,
+          force_password_change: false,
+          temp_password_set_at: null
+        }
       }
     );
     if (!ok || !data || !data.id) {

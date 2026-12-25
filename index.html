@@ -2087,7 +2087,7 @@ style="display:flex;align-items:end"
 <div class="card" id="adminCustomersCard" style="display:none;margin-bottom:20px">
 <h3>👥 العملاء</h3>
 <p style="color:#64748b;font-size:13.5px;margin-bottom:10px">كل حساب مسجل، وعدد طلباته، وإجمالي المدفوع في الطلبات المكتملة، وآخر طلب. الشاشة دي للأدمن بس.</p>
-<div class="table-wrap"><table><thead><tr><th>البريد</th><th>الدور</th><th>الطلبات</th><th>خدمات</th><th>مدفوع</th><th>آخر طلب</th></tr></thead><tbody id="adminCustomersTable"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>البريد</th><th>الدور</th><th>الطلبات</th><th>مدفوع</th><th>إجراء</th></tr></thead><tbody id="adminCustomersTable"></tbody></table></div>
 <div class="meta-note" id="adminCustomersNote"></div>
 </div>
 <div class="card" id="adminServicesCard" style="display:none;margin-bottom:20px">
@@ -3693,6 +3693,16 @@ navigate("dashboard");
 }
 
 
+function showTempPasswordBanner(){
+const box = document.getElementById("passwordNote");
+if(!box) return;
+if(currentUser && currentUser.mustChangeLogin){
+box.style.display = "block";
+box.textContent = "كلمة السر اللي بتستخدمها مؤقتة من الإدارة. غيّرها من الكارت ده قبل أي طلب — الطلبات مقفولة لحد ما تتغير.";
+box.style.color = "#9a3412";
+}
+}
+
 async function renderDashboard(){
 
 if(!currentUser){
@@ -3831,6 +3841,7 @@ document.getElementById(
 
 renderCreativeOrders();
 loadMyFiles();
+showTempPasswordBanner();
 
 const tbody =
 document.getElementById("ordersTable");
@@ -3953,19 +3964,37 @@ tbody.innerHTML = '<tr><td colspan="6"><div class="empty">مفيش حسابات 
 return;
 }
 tbody.innerHTML = data.customers.map(function(c){
-const last = c.lastOrderAt ? new Date(c.lastOrderAt).toLocaleDateString("ar-LY") : "—";
+const canReset = c.role !== "admin";
 return '<tr>' +
 '<td style="font-size:12.5px">' + escapeHTML(c.email) + '</td>' +
 '<td>' + escapeHTML(c.role) + '</td>' +
 '<td>' + c.orders + '</td>' +
-'<td>' + c.creativeOrders + '</td>' +
 '<td>$' + Number(c.paid || 0).toFixed(2) + '</td>' +
-'<td style="font-size:12.5px">' + escapeHTML(last) + '</td>' +
+'<td>' + (canReset
+  ? '<button class="btn" style="padding:4px 10px;font-size:12px" onclick="adminTempPassword(\'' + escapeHTML(c.id) + '\',\'' + escapeHTML(c.email) + '\')">كلمة سر مؤقتة</button>'
+  : '—') + '</td>' +
 '</tr>';
 }).join("");
 }catch(error){
 card.style.display = "block";
 if(tbody) tbody.innerHTML = '<tr><td colspan="6"><div class="empty">' + escapeHTML(error.message || "تعذر قراءة العملاء.") + '</div></td></tr>';
+}
+}
+
+// الأدمن: كلمة سر مؤقتة لعميل — بتتعرض مرة واحدة هنا، والعميل لازم يغيّرها أول دخول
+async function adminTempPassword(userId, email){
+if(!confirm("تعيين كلمة سر مؤقتة لـ " + email + "؟ الجلسات القديمة هتتقفل.")) return;
+const note = document.getElementById("adminCustomersNote");
+try{
+const response = await fetch(API_BASE + "/api/admin/users/" + encodeURIComponent(userId) + "/temp-password", { method: "POST", headers: adminHeaders() });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تعيين كلمة السر.");
+if(note){
+note.style.display = "block";
+note.textContent = "كلمة السر المؤقتة لـ " + data.email + ": " + data.tempPassword + " — ابعتها للعميل، وهيتطلب يغيّرها أول دخول. مش هتظهر تاني.";
+}
+}catch(error){
+if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر تعيين كلمة السر."; }
 }
 }
 
