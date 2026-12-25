@@ -3,7 +3,8 @@
  *
  * بيقرأ مجلد الملفات المحلي (SAWWIQ_DELIVERABLES_DIR أو ./deliverables)،
  * ويرفع كل ملف على المسار الموحد orders/<رقم الطلب>/<اسم الملف>، وبعد كل ملف
- * بيتأكد إن اللي اترفع بنفس الحجم وبيتحمّل فعلًا — مش مجرد "الرفع رجع 200".
+ * بينزّله تاني ويحسب بصمة sha256 للنسختين — الملف ما يتعدّش ناجح غير لو البصمتين
+ * متطابقتين. الحجم لوحده مش دليل.
  *
  * الاستخدام:
  *   SAWWIQ_DELIVERABLES_DRIVER=supabase SUPABASE_URL=... SUPABASE_DATA_KEY=... \
@@ -13,7 +14,11 @@
  * آمن: مش بيمسح أي ملف محلي. لو حصلت مشكلة، الملفات الأصلية زي ما هي.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
+
+// بصمة الملف: هي اللي بتحكم إن الرفع نجح، مش الحجم
+const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
 const DRY = process.argv.includes("--dry-run");
 const ROOT = process.env.SAWWIQ_DELIVERABLES_DIR || path.join(process.cwd(), "deliverables");
@@ -68,20 +73,25 @@ async function main() {
       const buffer = await readFile(source);
       const key = `orders/${code}/${name}`;
       if (DRY) {
-        console.log(`[dry] ${key} (${Math.round(buffer.length / 1024)} كيلو)`);
+        console.log(`[dry] ${key} (${Math.round(buffer.length / 1024)} كيلو · ${sha256(buffer).slice(0, 12)}…)`);
         files += 1;
         bytes += buffer.length;
         continue;
       }
       try {
+        const localHash = sha256(buffer);
         await putObject(key, buffer, META_FILES.has(name) ? "application/json" : undefined);
         const check = await getObject(key);
-        if (!check || check.length !== buffer.length) {
-          throw new Error(`تحقق فشل: ${key} (المحلي ${buffer.length}، المرفوع ${check ? check.length : 0})`);
+        if (!check) {
+          throw new Error(`الملف مش موجود بعد الرفع: ${key}`);
+        }
+        const remoteHash = sha256(check);
+        if (remoteHash !== localHash) {
+          throw new Error(`بصمة مختلفة: ${key} (محلي ${localHash.slice(0, 12)}… · مرفوع ${remoteHash.slice(0, 12)}…)`);
         }
         files += 1;
         bytes += buffer.length;
-        console.log(`✓ ${key} — ${Math.round(buffer.length / 1024)} كيلو`);
+        console.log(`✓ ${key} — ${Math.round(buffer.length / 1024)} كيلو · ${localHash.slice(0, 12)}… مطابقة`);
       } catch (error) {
         failed += 1;
         console.error(`✗ ${key}: ${error.message}`);
@@ -89,7 +99,7 @@ async function main() {
     }
   }
 
-  console.log(`\nالخلاصة: ${files} ملف (${Math.round(bytes / 1024)} كيلو)${DRY ? " — معاينة بس" : " اترفعوا واتحققوا"}${failed ? ` · ${failed} فشل` : ""}`);
+  console.log(`\nالخلاصة: ${files} ملف (${Math.round(bytes / 1024)} كيلو)${DRY ? " — معاينة بس" : " اترفعوا واتحققوا بالبصمة"}${failed ? ` · ${failed} فشل` : ""}`);
   if (failed) process.exit(1);
 }
 

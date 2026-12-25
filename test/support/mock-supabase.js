@@ -250,6 +250,12 @@ export async function createMockSupabase(options = {}) {
       const found = objects.get(`${bucket}/${key}`);
       if (!found) return res.status(404).json({ error: "not_found" });
       res.set("Content-Type", found.contentType || "application/octet-stream");
+      // خيار للاختبار: نرجّع بايت مختلف عشان نتأكد إن التحقق بالبصمة بيمسك الغلط
+      if (options.corruptGets) {
+        const tampered = Buffer.from(found.buffer);
+        if (tampered.length) tampered[0] = tampered[0] ^ 0xff;
+        return res.end(tampered);
+      }
       return res.end(found.buffer);
     }
     if (req.method === "DELETE" && action === "object") {
