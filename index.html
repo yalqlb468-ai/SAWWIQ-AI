@@ -5723,6 +5723,35 @@ if(note){ note.style.display = "block"; note.textContent = error.message || "ت�
 }
 }
 
+// أيقونة دعم واتساب: أيقونة بس من غير أي رقم مكتوب، وبتظهر فقط لو الرقم مضبوط في الإعدادات
+function applySupportWhatsapp(support){
+const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
+const icon = document.getElementById("supportWhatsappIcon");
+const box = document.getElementById("paymentsSupportLink");
+const button = document.getElementById("paymentsPrimaryAction");
+if(button) button.textContent = authToken ? "إكمال الطلب والدفع" : "تسجيل الدخول لإكمال الطلب";
+if(box){ box.style.display = "none"; box.innerHTML = ""; }
+if(!icon) return;
+if(!number){
+icon.style.display = "none";
+icon.removeAttribute("href");
+return;
+}
+icon.setAttribute("href", "https://wa.me/" + number);
+icon.style.display = "flex";
+}
+
+function copyWalletNumber(event, button){
+if(event){ event.preventDefault(); event.stopPropagation(); }
+const value = button && button.dataset ? button.dataset.wallet || "" : "";
+if(!value) return;
+try{
+navigator.clipboard.writeText(value);
+button.textContent = "اتنسخ ✓";
+setTimeout(function(){ button.textContent = "نسخ الرقم"; }, 1500);
+}catch(error){}
+}
+
 async function loadPaymentMethods(){
 const box = document.getElementById("paymentMethodsList");
 if(!box) return;
@@ -5740,8 +5769,6 @@ if(!data.methods.length){
 box.innerHTML = '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل برقم استلام — كلّم الدعم.</div>' + soonLine;
 return;
 }
-// القايمة اللي من الإدارة هي المرجع، فبنخفي الكروت الثابتة القديمة
-if(staticGrid) staticGrid.style.display = "none";
 box.innerHTML = data.methods.map(function(m){
 return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
 '<b>' + escapeHTML(m.label) + '</b>' + (m.country ? ' <span style="font-size:12px;color:#64748b">(' + escapeHTML(m.country) + ')</span>' : '') + '</div>';

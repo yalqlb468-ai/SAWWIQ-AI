@@ -40,7 +40,7 @@ const save = await app.api("/api/admin/payment-settings", {
   token: adminToken,
   body: {
     methods: [
-      { key: "etisalat_cash", label: "اتصالات كاش", details: "", enabled: true },
+      { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: true },
       { key: "zain_cash", label: "زين كاش", details: "", enabled: false },
       { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "", enabled: false }
     ],
@@ -60,6 +60,13 @@ const order = await app.api("/api/orders", {
 });
 console.log("order:", order.status, order.text.slice(0,200));
 const orderId = order.json.order.id;
+
+const transfer = await app.api(`/api/orders/${orderId}/payment/transfer`, {
+  method: "POST",
+  token: custToken,
+  body: { method: "etisalat_cash", reference: "TRX-2026-7788" }
+});
+console.log("transfer:", transfer.status, JSON.stringify(transfer.json && transfer.json.payment));
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 try {
