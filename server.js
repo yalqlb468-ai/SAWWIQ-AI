@@ -1098,6 +1098,25 @@ app.post("/api/studio/render", requireOwner, async (req, res) => {
     return res.status(400).json({ success: false, error: "الوصف طويل — 120 حرف كحد أقصى." });
   }
   try {
+    // الماكينة الأول: لو مش موجودة الرسالة تفضل 503 واضحة
+    const machine = await machineStatus();
+    if (!machine.available) {
+      return res.status(503).json({
+        success: false,
+        error: "ماكينة الإنتاج مش متاحة على السيرفر ده (محتاجة Chrome وFFmpeg وPython وNode).",
+        tools: machine.tools || null
+      });
+    }
+    // الإنتاج بقى مربوط بالطلب: أي إنتاج لازم رقم طلب، والناتج بيتضاف للعميل تلقائيًا
+    const orderCode = String(body.orderCode || "").trim();
+    if (!orderCode) {
+      return res.status(400).json({ success: false, error: "رقم الطلب مطلوب — الإنتاج بيتسلم على الطلب مش لوحده." });
+    }
+    const orderRows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(orderCode)}`);
+    const targetOrder = Array.isArray(orderRows) ? orderRows[0] : null;
+    if (!targetOrder) {
+      return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    }
     const job = await startRender({
       slug: body.slug,
       brandName,
@@ -1109,8 +1128,22 @@ app.post("/api/studio/render", requireOwner, async (req, res) => {
       colors: body.colors && typeof body.colors === "object" ? body.colors : undefined,
       // مدة الفيديو بالثواني (5-90) — الاستوديو الحر بيختار طول الفيديو
       targetSeconds: Math.min(Math.max(Number(body.seconds) || 0, 0), 90)
+    }, {
+      onDone: async ({ outputPath }) => {
+        const { readFile: readOutput } = await import("node:fs/promises");
+        const buffer = await readOutput(outputPath);
+        const { brand } = splitCreativeName(targetOrder.activity_name);
+        const readable = String(brand || brandName || "").trim().slice(0, 60);
+        const file = await saveDeliverable(orderCode, {
+          name: readable ? `${readable}-${orderCode}.mp4` : `فيديو-${orderCode}.mp4`,
+          mime: "video/mp4",
+          buffer
+        });
+        await closeRevisionIfRequested(orderCode, file.id);
+        return { fileId: file.id, size: file.size };
+      }
     });
-    return res.status(202).json({ success: true, job });
+    return res.status(202).json({ success: true, job, order: orderCode });
   } catch (error) {
     if (error && error.message === "machine_unavailable") {
       return res.status(503).json({

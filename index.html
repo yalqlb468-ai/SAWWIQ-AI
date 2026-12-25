@@ -1918,7 +1918,7 @@ onclick="logout()"
 <div id="studioJobStatus" style="font-size:13.5px;color:#334155"></div>
 <pre id="studioJobLog" style="max-height:180px;overflow:auto;background:#0f172a;color:#cbd5e1;border-radius:10px;padding:10px;font-size:11px;direction:ltr;text-align:left"></pre>
 <div class="creative-form-row" style="margin-top:10px">
-<label>رقم الطلب لربط الفيديو بيه</label>
+<label>رقم الطلب (إلزامي — الفيديو بيتسلم على الطلب)</label>
 <input id="studioOrderCode" placeholder="مثال: 51250890">
 </div>
 <button class="btn btn-success" id="studioAttach" style="width:100%" onclick="attachStudioJob()">اربط الفيديو بالطلب</button>
@@ -3032,6 +3032,7 @@ async function startStudioRender(){
 const brand = String(document.getElementById("studioBrand").value || "").trim();
 const tagline = String(document.getElementById("studioTagline").value || "").trim();
 if(brand.length < 2){ studioNote("اكتب اسم العلامة."); return; }
+if(!String(document.getElementById("studioOrderCode").value || "").trim()){ studioNote("اكتب رقم الطلب الأول — الفيديو بيتسلم على الطلب."); return; }
 
 const items = String(document.getElementById("studioItems").value || "")
 .split(",").map(function(item){ return item.trim(); }).filter(Boolean).slice(0, 5);
@@ -3050,6 +3051,7 @@ brandName: brand,
 tagline: tagline,
 headline: String(document.getElementById("studioHeadline").value || "").trim(),
 sub: String(document.getElementById("studioSub").value || "").trim(),
+orderCode: String(document.getElementById("studioOrderCode").value || "").trim(),
 items: items,
 ctaLines: cta.length ? cta : undefined,
 seconds: Number(document.getElementById("studioSeconds") ? document.getElementById("studioSeconds").value : 0) || undefined
@@ -3061,7 +3063,7 @@ throw new Error((data && data.error) || "تعذر بدء الإنتاج.");
 }
 studioJobId = data.job.id;
 document.getElementById("studioJobCard").style.display = "block";
-studioNote("المهمة بدأت. الإنتاج بياخد من دقيقة لدقيقتين.");
+studioNote("المهمة بدأت. الإنتاج بياخد من دقيقة لدقيقتين، والفيديو هيتضاف لملفات الطلب أول ما يخلص.");
 pollStudioJob();
 }catch(error){
 studioNote(error.message || "تعذر بدء الإنتاج.");

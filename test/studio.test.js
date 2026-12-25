@@ -202,3 +202,17 @@ test("حالة الاستوديو ما بتسرّبش مسار الماكينة 
   assert.ok(res.json.available === true || res.json.available === false);
   assert.equal(res.json.machineDir, undefined, "مفيش مسار سيرفر في الرد");
 });
+
+test("الاستوديو الحر بقى مربوط بالطلب: من غير رقم طلب 400، وبرقم غلط 404", async () => {
+  const admin = await adminSession();
+  const owner = await customerSession("ownerreq");
+  await app.api(`/api/admin/users/${owner.id}/role`, { method: "POST", token: admin, body: { role: "owner" } });
+  const login = await app.api("/api/auth/login", { method: "POST", body: { email: owner.email, password: "CustPass12345!" } });
+
+  const noCode = await app.api("/api/studio/render", { method: "POST", token: login.json.token, body: { brandName: "متجر بدون طلب" } });
+  assert.equal(noCode.status, 400, noCode.text);
+  assert.match(noCode.json.error, /رقم الطلب/);
+
+  const badCode = await app.api("/api/studio/render", { method: "POST", token: login.json.token, body: { brandName: "متجر برقم غلط", orderCode: "99999999" } });
+  assert.equal(badCode.status, 404, badCode.text);
+});
