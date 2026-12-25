@@ -28,14 +28,17 @@ const creativeBody = (over = {}) => ({
   ...over
 });
 
-test("الكتالوج: 3 خدمات وكل خدمة 3 فئات وأسعار موجبة", async () => {
+test("الكتالوج: 3 خدمات، وأسعار موجبة، والفئات المخفية مش بتتعرض", async () => {
   const res = await app.api("/api/creative/services");
   assert.equal(res.status, 200);
   assert.equal(res.json.success, true);
   assert.equal(res.json.services.length, 3);
+  const video = res.json.services.find((s) => s.key === "video");
+  assert.equal(video.tiers.length, 2, "فيديو 60 ثانية مخفية من الشراء");
+  assert.ok(!video.tiers.some((t) => t.key === "video60"), "60 ثانية مش معروضة");
   for (const service of res.json.services) {
     assert.ok(service.name && service.description && service.includes.length >= 3);
-    assert.equal(service.tiers.length, 3);
+    assert.ok(service.tiers.length >= 2);
     for (const tier of service.tiers) {
       assert.ok(Number(tier.price) > 0, `${service.key}/${tier.key} سعر موجب`);
       assert.ok(tier.delivery, "مدة التسليم مذكورة");

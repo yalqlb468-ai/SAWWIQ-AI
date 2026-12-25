@@ -416,13 +416,14 @@ test("حساب إداري منفصل: إنشاء أول أدمن بالمفتا�
   assert.equal(orders.status, 200);
   assert.ok(orders.json.orders.length >= 1);
 
-  const patch = await app.api(`/api/admin/orders/${state.orderA.id}`, {
+  // التشغيل مقفول لحد تأكيد استلام العمولة
+  const blocked = await app.api(`/api/admin/orders/${state.orderA.id}`, {
     method: "PATCH",
     token: login.json.token,
     body: { status: "جاري التنفيذ 🚀" }
   });
-  assert.equal(patch.status, 200);
-  assert.equal(patch.json.order.status, "جاري التنفيذ 🚀");
+  assert.equal(blocked.status, 409, blocked.text);
+  assert.equal(blocked.json.code, "payment_not_confirmed");
 });
 
 test("حساب عميل عادي مش قادر يدخل مسارات الإدارة", async () => {

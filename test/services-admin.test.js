@@ -49,7 +49,7 @@ test("الأدمن يشوف الأسعار الحالية", async () => {
   const token = await adminToken();
   const res = await app.api("/api/admin/services", { token });
   assert.equal(res.status, 200, res.text);
-  assert.equal(priceOf(res.json.services, "video", "video15"), 25);
+  assert.equal(priceOf(res.json.services, "video", "video15"), 30);
 });
 
 test("تعديل السعر بيظهر فورًا في الكتالوج العام", async () => {
@@ -64,7 +64,7 @@ test("تعديل السعر بيظهر فورًا في الكتالوج العا
 
   const publicCatalog = await app.api("/api/creative/services");
   assert.equal(publicCatalog.status, 200);
-  assert.equal(priceOf(publicCatalog.json.services, "video", "video15"), 30, "العميل بيشوف السعر الجديد");
+  assert.equal(priceOf(publicCatalog.json.services, "video", "video15"), 30, "العميل بيشوف السعر");
   assert.equal(priceOf(publicCatalog.json.services, "video", "video30"), 45, "الباقي زي ما هو");
 });
 

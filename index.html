@@ -1793,6 +1793,12 @@ onclick="logout()"
 
 </div>
 
+<div class="card" id="payCard" style="display:none;margin-bottom:20px">
+<h3>💳 دفع عمولة سَوِّق</h3>
+<div id="payBody" style="font-size:14px;color:#334155;line-height:1.8"></div>
+<div class="meta-note" id="payNote"></div>
+</div>
+
 <div class="section-title">
 <h2>سجل الحملات</h2>
 </div>
@@ -3906,6 +3912,8 @@ $${Number(o.fee).toFixed(2)}
 ${escapeHTML(o.status)}
 </span>
 
+<button class="btn" style="margin-top:6px;padding:4px 8px;font-size:12px" onclick="openPayCard('${o.id}')">💳 دفع العمولة</button>
+
 </td>
 
 </tr>
@@ -5497,6 +5505,72 @@ if(note){ note.style.display = "block"; note.textContent = "تم إرسال طل
 await loadMyFiles();
 }catch(error){
 if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر إرسال طلب التعديل."; }
+}
+}
+
+// ===== دفع عمولة سَوِّق (تحويل يدوي + إثبات + تأكيد الأدمن) =====
+let payOrderId = null;
+
+async function openPayCard(orderId){
+const card = document.getElementById("payCard");
+const body = document.getElementById("payBody");
+const note = document.getElementById("payNote");
+if(!card || !body) return;
+payOrderId = orderId;
+card.style.display = "block";
+if(note){ note.style.display = "none"; note.textContent = ""; }
+body.innerHTML = "جاري التحميل…";
+card.scrollIntoView({behavior:"smooth", block:"center"});
+try{
+const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(orderId) + "/payment", { headers: { "Authorization": "Bearer " + authToken } });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة حالة الدفع.");
+const methods = (data.methods || []).map(function(m){
+return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
+'<b>' + escapeHTML(m.label) + '</b><br><span style="font-size:13px;direction:ltr;display:inline-block">' + escapeHTML(m.details || "") + '</span></div>';
+}).join("") || '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل.</div>';
+const statusText = data.status === "confirmed"
+? '<div style="color:#166534;font-weight:700">✅ العمولة اتأكدت ' + (data.confirmedAt ? new Date(data.confirmedAt).toLocaleString("ar-LY") : "") + '</div>'
+: data.status === "proof_uploaded"
+? '<div style="color:#9a3412;font-weight:700">⏳ الإثبات مستني مراجعة الإدارة — مش دفع مؤكد</div>'
+: data.status === "rejected"
+? '<div style="color:#b91c1c;font-weight:700">❌ الإثبات اترفض: ' + escapeHTML(data.note || "") + ' — ارفع إثبات جديد</div>'
+: '<div style="color:#475569">مفيش إثبات مرفوع لسه.</div>';
+const upload = data.status === "confirmed" ? "" :
+'<div style="margin-top:10px">' +
+'<input type="file" id="payProofFile" accept="image/png,image/jpeg,application/pdf" style="font-size:13px">' +
+'<button class="btn btn-primary" style="margin-top:8px" onclick="uploadPayProof()">رفع إثبات التحويل</button>' +
+'<div style="font-size:12px;color:#64748b;margin-top:6px">الإثبات مش تأكيد — الإدارة بتراجع وصول المبلغ وبعدها بتأكد.</div>' +
+'</div>';
+body.innerHTML =
+'<div>مبلغ عمولة سَوِّق المستحق: <b>$' + Number(data.amount || 0).toFixed(2) + '</b> <span style="font-size:12px;color:#64748b">(ميزانية الإعلان بتتدفع لميتا من حسابك — مش من هنا)</span></div>' +
+'<div style="margin-top:8px">وسيلة التحويل:</div>' + methods +
+'<div style="margin-top:8px">' + statusText + '</div>' + upload;
+}catch(error){
+body.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة حالة الدفع.") + '</div>';
+}
+}
+
+async function uploadPayProof(){
+const note = document.getElementById("payNote");
+const input = document.getElementById("payProofFile");
+if(!payOrderId || !input || !input.files || !input.files.length){
+if(note){ note.style.display = "block"; note.textContent = "اختار ملف الإثبات الأول."; }
+return;
+}
+const file = input.files[0];
+try{
+const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(payOrderId) + "/payment-proof", {
+method: "POST",
+headers: { "Content-Type": file.type, "x-file-name": encodeURIComponent(file.name), "Authorization": "Bearer " + authToken },
+body: file
+});
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر رفع الإثبات.");
+if(note){ note.style.display = "block"; note.textContent = "اترفع الإثبات — مستني مراجعة الإدارة."; }
+await openPayCard(payOrderId);
+}catch(error){
+if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر رفع الإثبات."; }
 }
 }
 

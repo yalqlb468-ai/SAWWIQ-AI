@@ -470,9 +470,10 @@ const CREATIVE_SERVICES = [
     // الوعود هنا لازم تكون مطابقة للي الماكينة بتسلّمه فعلًا (اتأكد من التشغيل 2026-12-25)
     includes: ["نص إعلاني على الشاشة", "مونتاج ومؤثرات صوتية", "ملف عمودي 1080×1920"],
     tiers: [
-      { key: "video15", name: "فيديو 15 ثانية", price: 25, delivery: "2-3 أيام عمل", details: "مناسب للإعلان السريع والستوري" },
+      { key: "video15", name: "فيديو 15 ثانية", price: 30, delivery: "2-3 أيام عمل", details: "مناسب للإعلان السريع والستوري" },
       { key: "video30", name: "فيديو 30 ثانية", price: 45, delivery: "3-4 أيام عمل", details: "الأكثر طلبًا: عرض كامل للمنتج" },
-      { key: "video60", name: "فيديو 60 ثانية", price: 80, delivery: "4-6 أيام عمل", details: "يحكي قصة المنتج ويشرح الفايدة" }
+      // مخفية من الشراء مؤقتًا: المحتوى الحالي مش بيملا 60 ثانية (شوف docs/SIXTY-SECOND-TEST)
+      { key: "video60", name: "فيديو 60 ثانية", price: 80, delivery: "4-6 أيام عمل", details: "يحكي قصة المنتج ويشرح الفايدة", hidden: true }
     ]
   },
   {
@@ -902,9 +903,23 @@ app.post("/api/auth/login", authRateLimit, async (req, res) => {
 
     loginFailures.delete(failKey);
 
+    // كلمة سر مؤقتة من الأدمن: صلاحية ٢٤ ساعة من لحظة الإصدار، واستخدام مرة واحدة
+    const sec = securityMeta(user);
+    if (sec.force_password_change && sec.temp_password_set_at) {
+      const issued = Date.parse(sec.temp_password_set_at);
+      const ageMs = Date.now() - issued;
+      if (!Number.isFinite(issued) || ageMs > 24 * 60 * 60 * 1000) {
+        return res.status(403).json({
+          success: false,
+          code: "temp_password_expired",
+          error: "كلمة السر المؤقتة انتهت صلاحيتها. اطلب من الإدارة واحدة جديدة."
+        });
+      }
+    }
+
     return res.json({
       success: true,
-      token: signToken(user.id, securityMeta(user).session_epoch || 0),
+      token: signToken(user.id, sec.session_epoch || 0),
       user: mapAuthUser(user)
     });
   } catch (error) {
@@ -1529,9 +1544,17 @@ function applyCatalogOverrides(overrides) {
   }));
 }
 
+// الكتالوج اللي بيتعرض للعميل: بدون الفئات المخفية
+function publicCatalog(services) {
+  return services.map((service) => ({
+    ...service,
+    tiers: service.tiers.filter((tier) => !tier.hidden)
+  }));
+}
+
 app.get("/api/creative/services", async (req, res) => {
   res.set("Cache-Control", "no-store");
-  const services = applyCatalogOverrides(await readCatalogOverrides());
+  const services = publicCatalog(applyCatalogOverrides(await readCatalogOverrides()));
   return res.json({
     success: true,
     services,
@@ -1695,8 +1718,8 @@ app.post("/api/creative/orders", requireAuth, orderRateLimit, async (req, res) =
     const country = String(body.country || req.user.country || "").trim();
 
     // السعر من الكتالوج على السيرفر — أي رقم يبعته المتصفح بيتجاهل
-    if (!found) {
-      return res.status(400).json({ success: false, error: "الخدمة أو الفئة المطلوبة غير موجودة." });
+    if (!found || found.tier.hidden) {
+      return res.status(400).json({ success: false, error: "الخدمة أو الفئة المطلوبة غير متاحة حاليًا." });
     }
     if (brand.length < 2 || brand.length > 100) {
       return res.status(400).json({ success: false, error: "اكتب اسم النشاط (حرفين على الأقل)." });
@@ -2319,6 +2342,211 @@ app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
   }
 });
 
+/* =========================
+   الدفع: وسائل التحويل من إعدادات الأدمن + إثبات + تأكيد موثّق
+   ========================= */
+
+const PAYMENT_SETTINGS_KEY = "config/payment-settings.json";
+const PAYMENT_FILE_KEY = (code) => `orders/${String(code).replace(/[^0-9A-Za-z_-]/g, "")}/payment.json`;
+
+async function readPaymentSettings() {
+  if (storageDriver === "supabase") {
+    try {
+      const remote = await storageGet(PAYMENT_SETTINGS_KEY).catch(() => null);
+      if (remote) {
+        const parsed = JSON.parse(remote.toString("utf8"));
+        if (parsed && Array.isArray(parsed.methods)) return parsed;
+      }
+    } catch {}
+  }
+  try {
+    const raw = await readFile(path.join(process.env.SAWWIQ_DATA_DIR || process.cwd(), "payment-settings.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.methods)) return parsed;
+  } catch {}
+  return { methods: [] };
+}
+
+async function writePaymentSettings(settings) {
+  const body = Buffer.from(JSON.stringify(settings, null, 2), "utf8");
+  if (storageDriver === "supabase") {
+    await storagePut(PAYMENT_SETTINGS_KEY, body, "application/json").catch(() => null);
+  }
+  await writeFile(path.join(process.env.SAWWIQ_DATA_DIR || process.cwd(), "payment-settings.json"), body).catch(() => null);
+  return settings;
+}
+
+async function readPaymentState(code) {
+  try {
+    const raw = await storageGet(PAYMENT_FILE_KEY(code)).catch(() => null);
+    if (!raw) return { status: "none" };
+    const parsed = JSON.parse(raw.toString("utf8"));
+    return parsed && typeof parsed === "object" ? parsed : { status: "none" };
+  } catch {
+    return { status: "none" };
+  }
+}
+
+async function writePaymentState(code, data) {
+  await storagePut(PAYMENT_FILE_KEY(code), Buffer.from(JSON.stringify(data, null, 2), "utf8"), "application/json");
+  return data;
+}
+
+// الأدمن: قراءة وكتابة وسائل التحويل (التفاصيل مش بتتطبع في أي لوج)
+app.get("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
+  const settings = await readPaymentSettings();
+  return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt || null });
+});
+
+app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
+  const incoming = Array.isArray(req.body && req.body.methods) ? req.body.methods : null;
+  if (!incoming) return res.status(400).json({ success: false, error: "مفيش وسائل في الطلب." });
+  if (incoming.length > 6) return res.status(400).json({ success: false, error: "٦ وسائل كحد أقصى." });
+  const methods = [];
+  for (const item of incoming) {
+    const key = String(item && item.key || "").trim().slice(0, 40);
+    const label = String(item && item.label || "").trim().slice(0, 60);
+    const details = String(item && item.details || "").trim().slice(0, 200);
+    if (!key || !label) return res.status(400).json({ success: false, error: "كل وسيلة محتاجة اسم ومعرّف." });
+    methods.push({ key, label, details, enabled: item.enabled !== false });
+  }
+  const settings = { methods, updatedAt: new Date().toISOString(), updatedBy: String(req.adminUser?.id || "admin").slice(0, 36) };
+  await writePaymentSettings(settings);
+  console.log("[admin] payment_settings_updated", JSON.stringify({ count: methods.length }));
+  return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt });
+});
+
+// العميل: مبلغ العمولة + وسائل التحويل المتاحة + حالة الدفع
+app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
+  try {
+    const order = await ownOrder(req.params.orderCode, req.user.id);
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    const settings = await readPaymentSettings();
+    const state = await readPaymentState(order.order_code);
+    const fee = Number(order.fee_amount || 0);
+    return res.json({
+      success: true,
+      amount: fee,
+      currency: "USD",
+      methods: settings.methods.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, details: m.details })),
+      status: state.status || "none",
+      method: state.method || null,
+      proofName: state.proofName || null,
+      uploadedAt: state.uploadedAt || null,
+      confirmedAt: state.confirmedAt || null,
+      rejectedAt: state.rejectedAt || null,
+      note: state.note || null
+    });
+  } catch (error) {
+    logError("payment_read_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر قراءة حالة الدفع." });
+  }
+});
+
+// العميل: رفع إثبات التحويل (صورة/PDF) — ده مش تأكيد دفع
+app.post(
+  "/api/orders/:orderCode/payment-proof",
+  requireAuth,
+  express.raw({ type: () => true, limit: "10mb" }),
+  async (req, res) => {
+    try {
+      const order = await ownOrder(req.params.orderCode, req.user.id);
+      if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+      const state = await readPaymentState(order.order_code);
+      if (state.status === "confirmed") {
+        return res.status(409).json({ success: false, error: "الدفع متأكد خلاص." });
+      }
+      const mime = String(req.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!["image/png", "image/jpeg", "application/pdf"].includes(mime)) {
+        return res.status(400).json({ success: false, error: "الإثبات لازم يكون صورة أو PDF." });
+      }
+      if (!req.body || !req.body.length) {
+        return res.status(400).json({ success: false, error: "الملف فاضي." });
+      }
+      if (req.body.length > 10 * 1024 * 1024) {
+        return res.status(413).json({ success: false, error: "الإثبات أكبر من 10 ميجا." });
+      }
+      const method = String(req.get("x-payment-method") || "").trim().slice(0, 40);
+      const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
+      const key = `orders/${order.order_code}/proof-${randomBytes(6).toString("hex")}.${ext}`;
+      await storagePut(key, req.body, mime);
+      const next = {
+        status: "proof_uploaded",
+        method,
+        amount: Number(order.fee_amount || 0),
+        proofKey: key,
+        proofName: decodeURIComponent(String(req.get("x-file-name") || "إثبات-التحويل")),
+        uploadedAt: new Date().toISOString()
+      };
+      await writePaymentState(order.order_code, next);
+      console.log("[payment] proof_uploaded", JSON.stringify({ order: order.order_code, size: req.body.length }));
+      return res.status(201).json({ success: true, payment: { status: next.status, uploadedAt: next.uploadedAt } });
+    } catch (error) {
+      logError("payment_proof_failed", error);
+      return res.status(500).json({ success: false, error: "تعذر حفظ الإثبات." });
+    }
+  }
+);
+
+// الأدمن: تأكيد استلام العمولة (بعد مراجعة فعلية) — بيتسجل مين وإمتى وبأي مبلغ
+app.post("/api/admin/orders/:orderCode/payment/confirm", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
+    const order = Array.isArray(rows) ? rows[0] : null;
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    const state = await readPaymentState(order.order_code);
+    if (state.status !== "proof_uploaded" && state.status !== "rejected") {
+      return res.status(409).json({ success: false, error: "مفيش إثبات تحويل مستني مراجعة." });
+    }
+    const next = {
+      ...state,
+      status: "confirmed",
+      amount: Number(order.fee_amount || state.amount || 0),
+      confirmedAt: new Date().toISOString(),
+      confirmedBy: String(req.adminUser?.id || "admin").slice(0, 36),
+      rejectedAt: null,
+      note: String(req.body?.note || "").slice(0, 200) || null
+    };
+    await writePaymentState(order.order_code, next);
+    await supabaseOrdersRequest(
+      `orders?order_code=eq.${encodeURIComponent(order.order_code)}`,
+      "PATCH",
+      { status: "تم تأكيد الدفع ✅", updated_at: new Date().toISOString() }
+    ).catch(() => null);
+    console.log("[payment] confirmed", JSON.stringify({ order: order.order_code, amount: next.amount }));
+    return res.json({ success: true, payment: { status: next.status, confirmedAt: next.confirmedAt, amount: next.amount } });
+  } catch (error) {
+    logError("payment_confirm_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تأكيد الدفع." });
+  }
+});
+
+// الأدمن: رفض الإثبات مع سبب
+app.post("/api/admin/orders/:orderCode/payment/reject", adminRateLimit, requireAdmin, async (req, res) => {
+  try {
+    const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
+    const order = Array.isArray(rows) ? rows[0] : null;
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    const state = await readPaymentState(order.order_code);
+    if (state.status !== "proof_uploaded") {
+      return res.status(409).json({ success: false, error: "مفيش إثبات مستني مراجعة." });
+    }
+    const next = {
+      ...state,
+      status: "rejected",
+      rejectedAt: new Date().toISOString(),
+      rejectedBy: String(req.adminUser?.id || "admin").slice(0, 36),
+      note: String(req.body?.note || "").slice(0, 200) || "الإثبات مش واضح أو المبلغ مش مطابق."
+    };
+    await writePaymentState(order.order_code, next);
+    console.log("[payment] rejected", JSON.stringify({ order: order.order_code }));
+    return res.json({ success: true, payment: { status: next.status, note: next.note } });
+  } catch (error) {
+    logError("payment_reject_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر رفض الإثبات." });
+  }
+});
+
 app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (req, res) => {
   if (!orderStoreReady()) {
     return res.status(503).json({ success: false, error: "قاعدة بيانات الطلبات غير مهيأة." });
@@ -2328,6 +2556,21 @@ app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (r
     return res.status(400).json({ success: false, error: "حالة الطلب غير صالحة." });
   }
   try {
+    // قفل التشغيل: مفيش "جاري التنفيذ" ولا "تم الانتهاء" قبل تأكيد استلام العمولة
+    const RUNNING = ["جاري التنفيذ 🚀", "تم الانتهاء 🎉"];
+    const existing = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
+    const current = Array.isArray(existing) ? existing[0] : null;
+    if (!current) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    if (RUNNING.includes(status) && !isCreativeOrder(current)) {
+      const payment = await readPaymentState(current.order_code);
+      if (payment.status !== "confirmed") {
+        return res.status(409).json({
+          success: false,
+          code: "payment_not_confirmed",
+          error: "مش ممكن يبدأ التنفيذ قبل تأكيد استلام عمولة سَوِّق."
+        });
+      }
+    }
     const rows = await supabaseOrdersRequest(
       `orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`,
       "PATCH",
