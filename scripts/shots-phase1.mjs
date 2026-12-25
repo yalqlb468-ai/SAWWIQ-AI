@@ -52,6 +52,12 @@ try {
   console.log("CTA:", JSON.stringify(cta), "| metaCard:", metaCard, "| errors:", errors.length);
   await page.screenshot({ path: `${OUT}/01-payments-disabled.png`, fullPage: true });
 
+  await page.evaluate(() => navigate("creative"));
+  await new Promise((r) => setTimeout(r, 1800));
+  const cardText = await page.$eval("#creativeGrid", (el) => el.innerText.replace(/\s+/g, " ").slice(0, 400));
+  console.log("card:", cardText);
+  await page.screenshot({ path: `${OUT}/03-creative-cards.png`, fullPage: true });
+
   await page.evaluate(() => navigate("dashboard"));
   await new Promise((r) => setTimeout(r, 1500));
   const dashMeta = await page.$eval("#metaCard", (el) => getComputedStyle(el).display).catch(() => "missing");

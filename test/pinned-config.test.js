@@ -54,3 +54,22 @@ test("وسائل الدفع النهائية مثبتة في ملف الإعدا
   assert.deepEqual(settingsApi.json.types.map((t) => t.key), ["etisalat_cash", "zain_cash", "usdt_trc20"]);
   assert.deepEqual(settingsApi.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"]);
 });
+
+test("وعود كارت الفيديو مطابقة للي بيتسلم فعلًا — مفيش تعليق صوتي ولا مشاهد AI", async () => {
+  const catalog = await app.api("/api/creative/services");
+  assert.equal(catalog.status, 200, catalog.text);
+  const video = catalog.json.services.find((s) => s.key === "video");
+  const allText = [video.name, video.tagline, video.description, ...(video.includes || [])].join(" | ");
+
+  assert.ok(!/تعليق صوتي|صوت عربي|TTS/i.test(allText), "مفيش وعد بتعليق صوتي");
+  assert.ok(!/ذكاء اصطناعي|AI|مولّدة|نولّد/i.test(allText), "مفيش وعد بمشاهد مولّدة بالAI");
+  assert.ok(!/نسخت|نسخ تجربة|أفقي|16:9|1:1/i.test(allText), "مفيش وعد بنسخ متعددة أو مقاسات تانية");
+
+  assert.deepEqual(video.includes, [
+    "نص إعلاني على الشاشة",
+    "مونتاج وانتقالات",
+    "مؤثرات صوتية",
+    "ملف MP4 عمودي 1080×1920"
+  ]);
+  assert.ok(/1080×1920/.test(video.tagline), "المقاس الحقيقي مذكور");
+});
