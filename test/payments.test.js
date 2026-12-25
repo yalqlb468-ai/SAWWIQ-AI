@@ -65,7 +65,7 @@ async function ensureWallet() {
   const admin = await adminToken();
   const saved = await setMethods(admin, [
     { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: true },
-    { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
+    { key: "jo_wallet", label: "زين كاش", details: "", enabled: true },
     { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "", enabled: false }
   ]);
   assert.equal(saved.status, 200, saved.text);
@@ -86,7 +86,7 @@ test("الأدمن يضبط وسائل التحويل، والعميل يشوف 
   const admin = await adminToken();
   const saved = await setMethods(admin, [
     { key: "usdt_trc20", label: "Binance USDT — شبكة TRC20", details: "TXYZ-test-address", enabled: true },
-    { key: "zain_cash", label: "زين كاش", details: "0799-test", enabled: false }
+    { key: "jo_wallet", label: "زين كاش", details: "0799-test", enabled: false }
   ]);
   assert.equal(saved.status, 200, saved.text);
 
@@ -243,7 +243,7 @@ test("وسيلة من غير رقم استلام مش بتظهر للعميل خ
   const admin = await adminToken();
   const saved = await setMethods(admin, [
     { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: true },
-    { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
+    { key: "jo_wallet", label: "زين كاش", details: "", enabled: true },
     { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "   ", enabled: true }
   ]);
   assert.equal(saved.status, 200, saved.text);

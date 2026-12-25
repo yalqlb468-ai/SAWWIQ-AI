@@ -7,16 +7,16 @@
       "enabled": true
     },
     {
-      "key": "zain_cash",
-      "label": "زين كاش",
+      "key": "jo_wallet",
+      "label": "محفظة أردنية",
       "details": "",
-      "enabled": false
+      "enabled": true
     },
     {
       "key": "usdt_trc20",
       "label": "Binance USDT (TRC20)",
       "details": "",
-      "enabled": false
+      "enabled": true
     }
   ],
   "support": {

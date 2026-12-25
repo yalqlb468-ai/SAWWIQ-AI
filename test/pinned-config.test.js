@@ -35,8 +35,9 @@ test("وسائل الدفع النهائية مثبتة في ملف الإعدا
 
   assert.equal(byKey.etisalat_cash.enabled, true, "اتصالات كاش مفعّلة");
   assert.equal(byKey.etisalat_cash.details, "", "ومن غير رقم لحد ما يوصل");
-  assert.equal(byKey.zain_cash.enabled, false);
-  assert.equal(byKey.usdt_trc20.enabled, false);
+  assert.equal(byKey.jo_wallet.enabled, true);
+  assert.equal(byKey.usdt_trc20.enabled, true, "USDT مفعّلة كوسيلة (والرقم يتحدد من الإعدادات)");
+  assert.equal(byKey.usdt_trc20.details, "", "ومفيش عنوان في الريبو");
   assert.equal(byKey.vodafone_cash, undefined, "فودافون مش في القايمة");
   assert.equal(settings.support.whatsapp, "201114858309");
 
@@ -51,7 +52,7 @@ test("وسائل الدفع النهائية مثبتة في ملف الإعدا
   const login = await app.api("/api/auth/login", { method: "POST", body: { email: adminEmail, password: "AdminPass12345!" } });
   assert.equal(login.status, 200, login.text);
   const settingsApi = await app.api("/api/admin/payment-settings", { token: login.json.token });
-  assert.deepEqual(settingsApi.json.types.map((t) => t.key), ["etisalat_cash", "zain_cash", "usdt_trc20"]);
+  assert.deepEqual(settingsApi.json.types.map((t) => t.key), ["etisalat_cash", "jo_wallet", "usdt_trc20"]);
   assert.deepEqual(settingsApi.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"]);
 });
 

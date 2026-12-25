@@ -2376,7 +2376,8 @@ app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
 // أنواع وسائل التحويل المدعومة — النوع في الكود، ورقم الاستلام بيتضبط من لوحة الأدمن
 const PAYMENT_METHOD_TYPES = [
   { key: "etisalat_cash", label: "اتصالات كاش", country: "EG", kind: "wallet" },
-  { key: "zain_cash", label: "زين كاش", country: "JO", kind: "wallet" },
+  // المحفظة الأردنية: اسم عام مش مربوط بمزود — الرقم نفسه هو اللي بيوضح الخدمة
+  { key: "jo_wallet", label: "محفظة أردنية", country: "JO", kind: "wallet" },
   { key: "usdt_trc20", label: "Binance USDT (TRC20)", country: "", kind: "crypto" }
 ];
 
@@ -2416,22 +2417,50 @@ function visiblePaymentMethods(settings, options) {
 
 const PAYMENT_SETTINGS_KEY = "config/payment-settings.json";
 
+// أرقام الاستلام ممكن تيجي من متغيرات بيئة السيرفر بدل الملف — عشان ماتتحفظش في الريبو
+function applyPaymentEnvOverrides(settings) {
+  const env = process.env;
+  // الأرقام بتتقرأ من بيئة السيرفر بس — الريبو عام ومفيش فيه أي رقم استلام
+  const overrides = [
+    { key: "jo_wallet", details: String(env.SAWWIQ_PAY_JO_WALLET || "").trim() },
+    { key: "usdt_trc20", details: String(env.SAWWIQ_PAY_USDT_TRC20 || "").trim() },
+    { key: "etisalat_cash", details: String(env.SAWWIQ_PAY_ETISALAT_CASH || "").trim() }
+  ].filter((item) => item.details && PAYMENT_METHOD_TYPE_MAP.has(item.key));
+
+  const methods = Array.isArray(settings.methods) ? settings.methods.map((m) => ({ ...m })) : [];
+  for (const item of overrides) {
+    const existing = methods.find((m) => m.key === item.key);
+    if (existing) {
+      existing.details = item.details;
+      existing.enabled = true;
+    } else {
+      const type = PAYMENT_METHOD_TYPE_MAP.get(item.key);
+      methods.push({ key: item.key, label: type.label, details: item.details, enabled: true });
+    }
+  }
+  // وسيلة من غير رقم استلام = معطّلة، مهما كان مكتوب في الملف
+  for (const method of methods) {
+    method.enabled = Boolean(method.enabled) && String(method.details || "").trim().length > 0;
+  }
+  return { ...settings, methods };
+}
+
 async function readPaymentSettings() {
   if (storageDriver === "supabase") {
     try {
       const remote = await storageGet(PAYMENT_SETTINGS_KEY).catch(() => null);
       if (remote) {
         const parsed = JSON.parse(remote.toString("utf8"));
-        if (parsed && Array.isArray(parsed.methods)) return parsed;
+        if (parsed && Array.isArray(parsed.methods)) return applyPaymentEnvOverrides(parsed);
       }
     } catch {}
   }
   try {
     const raw = await readFile(path.join(process.env.SAWWIQ_DATA_DIR || process.cwd(), "payment-settings.json"), "utf8");
     const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.methods)) return parsed;
+    if (parsed && Array.isArray(parsed.methods)) return applyPaymentEnvOverrides(parsed);
   } catch {}
-  return { methods: [] };
+  return applyPaymentEnvOverrides({ methods: [] });
 }
 
 async function writePaymentSettings(settings) {
@@ -2595,6 +2624,7 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
       currency: "USD",
       methods: visiblePaymentMethods(settings, { withDetails: true }),
       soon: SOON_PAYMENT_METHODS,
+      support: { whatsapp: cleanSupportWhatsapp(settings.support && settings.support.whatsapp) },
       status: state.status || "none",
       method: state.method || null,
       reference: state.reference || null,
