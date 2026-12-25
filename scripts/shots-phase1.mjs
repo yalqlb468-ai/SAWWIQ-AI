@@ -54,6 +54,8 @@ try {
 
   await page.evaluate(() => navigate("creative"));
   await new Promise((r) => setTimeout(r, 1800));
+  const introText = await page.$eval("#creative .section-title", (el) => el.innerText.replace(/\s+/g, " ").trim());
+  console.log("intro:", introText);
   const cardText = await page.$eval("#creativeGrid", (el) => el.innerText.replace(/\s+/g, " ").slice(0, 400));
   console.log("card:", cardText);
   await page.screenshot({ path: `${OUT}/03-creative-cards.png`, fullPage: true });
