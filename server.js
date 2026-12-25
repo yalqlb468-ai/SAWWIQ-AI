@@ -2346,6 +2346,36 @@ app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
    الدفع: وسائل التحويل من إعدادات الأدمن + إثبات + تأكيد موثّق
    ========================= */
 
+// أنواع وسائل التحويل المدعومة — النوع في الكود، ورقم الاستلام بيتضبط من لوحة الأدمن
+const PAYMENT_METHOD_TYPES = [
+  { key: "zain_cash", label: "زين كاش", country: "JO", kind: "wallet" },
+  { key: "vodafone_cash", label: "فودافون كاش", country: "EG", kind: "wallet" },
+  { key: "etisalat_cash", label: "اتصالات كاش", country: "EG", kind: "wallet" },
+  { key: "usdt_trc20", label: "USDT TRC20", country: "", kind: "crypto" },
+  { key: "binance_pay", label: "Binance Pay", country: "", kind: "crypto" }
+];
+const PAYMENT_METHOD_TYPE_MAP = new Map(PAYMENT_METHOD_TYPES.map((t) => [t.key, t]));
+
+// الطلب لازم يكون في حالة بتستقبل دفع عشان تظهر له بيانات الاستلام
+const PAYABLE_ORDER_STATUSES = [
+  "في انتظار الدفع 💳",
+  "في انتظار تأكيد التحويل عبر الواتساب 📞",
+  "تم تأكيد الدفع ✅"
+];
+
+// الوسيلة بتظهر للعميل بس لو مفعّلة وعندها بيانات استلام مكتوبة — من غير رقم متسجل مش موجودة
+function visiblePaymentMethods(settings, options) {
+  const withDetails = Boolean(options && options.withDetails);
+  return ((settings && settings.methods) || [])
+    .filter((m) => m && m.enabled !== false && String(m.details || "").trim().length > 0)
+    .map((m) => {
+      const type = PAYMENT_METHOD_TYPE_MAP.get(m.key) || null;
+      const item = { key: m.key, label: m.label || (type && type.label) || m.key, country: (type && type.country) || "" };
+      if (withDetails) item.details = String(m.details).trim();
+      return item;
+    });
+}
+
 const PAYMENT_SETTINGS_KEY = "config/payment-settings.json";
 const PAYMENT_FILE_KEY = (code) => `orders/${String(code).replace(/[^0-9A-Za-z_-]/g, "")}/payment.json`;
 
@@ -2395,7 +2425,7 @@ async function writePaymentState(code, data) {
 // الأدمن: قراءة وكتابة وسائل التحويل (التفاصيل مش بتتطبع في أي لوج)
 app.get("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
   const settings = await readPaymentSettings();
-  return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt || null });
+  return res.json({ success: true, methods: settings.methods, types: PAYMENT_METHOD_TYPES, updatedAt: settings.updatedAt || null });
 });
 
 app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
@@ -2404,10 +2434,12 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
   if (incoming.length > 6) return res.status(400).json({ success: false, error: "٦ وسائل كحد أقصى." });
   const methods = [];
   for (const item of incoming) {
-    const key = String(item && item.key || "").trim().slice(0, 40);
-    const label = String(item && item.label || "").trim().slice(0, 60);
+    const key = String(item && item.key || "").trim().toLowerCase().slice(0, 40);
+    if (!/^[a-z0-9_]{2,40}$/.test(key)) return res.status(400).json({ success: false, error: "معرّف الوسيلة غير صالح." });
+    const type = PAYMENT_METHOD_TYPE_MAP.get(key) || null;
+    const label = String(item && item.label || "").trim().slice(0, 60) || (type && type.label) || key;
     const details = String(item && item.details || "").trim().slice(0, 200);
-    if (!key || !label) return res.status(400).json({ success: false, error: "كل وسيلة محتاجة اسم ومعرّف." });
+    if (!label) return res.status(400).json({ success: false, error: "كل وسيلة محتاجة اسم ومعرّف." });
     methods.push({ key, label, details, enabled: item.enabled !== false });
   }
   const settings = { methods, updatedAt: new Date().toISOString(), updatedBy: String(req.adminUser?.id || "admin").slice(0, 36) };
@@ -2416,13 +2448,10 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
   return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt });
 });
 
-// أي مستخدم مسجل: وسائل التحويل المعتمدة (بدون أي بيانات حساسة غير المطلوبة للتحويل)
+// أي مستخدم مسجل: أسماء الوسائل المعتمدة بس — أرقام المحافظ مش بتظهر في أي صفحة عامة
 app.get("/api/payment-methods", requireAuth, async (req, res) => {
   const settings = await readPaymentSettings();
-  return res.json({
-    success: true,
-    methods: settings.methods.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, details: m.details }))
-  });
+  return res.json({ success: true, methods: visiblePaymentMethods(settings) });
 });
 
 // العميل: مبلغ العمولة + وسائل التحويل المتاحة + حالة الدفع
@@ -2430,6 +2459,10 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
   try {
     const order = await ownOrder(req.params.orderCode, req.user.id);
     if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    // بيانات الاستلام بتظهر بس لصاحب الطلب وبعد ما الطلب يتأكد ويبقى مستني دفع
+    if (!PAYABLE_ORDER_STATUSES.includes(String(order.status || ""))) {
+      return res.status(403).json({ success: false, code: "order_not_confirmed", error: "بيانات التحويل بتظهر بعد تأكيد الطلب." });
+    }
     const settings = await readPaymentSettings();
     const state = await readPaymentState(order.order_code);
     const fee = Number(order.fee_amount || 0);
@@ -2437,7 +2470,7 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
       success: true,
       amount: fee,
       currency: "USD",
-      methods: settings.methods.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, details: m.details })),
+      methods: visiblePaymentMethods(settings, { withDetails: true }),
       status: state.status || "none",
       method: state.method || null,
       proofName: state.proofName || null,
@@ -2475,7 +2508,12 @@ app.post(
       if (req.body.length > 10 * 1024 * 1024) {
         return res.status(413).json({ success: false, error: "الإثبات أكبر من 10 ميجا." });
       }
-      const method = String(req.get("x-payment-method") || "").trim().slice(0, 40);
+      const method = String(req.get("x-payment-method") || "").trim().toLowerCase().slice(0, 40);
+      const settings = await readPaymentSettings();
+      const allowed = visiblePaymentMethods(settings).map((m) => m.key);
+      if (!method || !allowed.includes(method)) {
+        return res.status(400).json({ success: false, code: "method_not_available", error: "اختار وسيلة تحويل معتمدة الأول." });
+      }
       const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
       const key = `orders/${order.order_code}/proof-${randomBytes(6).toString("hex")}.${ext}`;
       await storagePut(key, req.body, mime);

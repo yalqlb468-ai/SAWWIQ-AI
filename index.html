@@ -2108,6 +2108,13 @@ style="display:flex;align-items:end"
 <button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminServices()">حفظ الأسعار</button>
 <div class="meta-note" id="adminServicesNote"></div>
 </div>
+<div class="card" id="adminPaymentsCard" style="display:none;margin-bottom:20px">
+<h3>💳 وسائل التحويل وأرقام الاستلام</h3>
+<p style="color:#64748b;font-size:13.5px;margin-bottom:10px">الوسيلة بتظهر للعميل بس لما يكون فيه رقم استلام مكتوب هنا. الأرقام مش بتظهر في أي صفحة عامة — بس جوه الطلب بعد تأكيده.</p>
+<div id="adminPaymentsList"></div>
+<button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminPaymentSettings()">حفظ وسائل التحويل</button>
+<div class="meta-note" id="adminPaymentsNote"></div>
+</div>
 <div class="card" id="adminLoginCard" style="display:none;margin-bottom:20px">
 <h3>🔐 دخول الإدارة</h3>
 <p>الدخول بحساب إداري (بريد وكلمة مرور). مش بنطلب كلمة مرور أي عميل.</p>
@@ -4101,6 +4108,7 @@ if(isAdminSession()){
 try{
 await loadAdminOrders();
 await loadAdminServices();
+loadAdminPaymentSettings();
 loadAdminCustomers();
 if(card)card.style.display="none";
 navigate("admin");
@@ -4133,6 +4141,7 @@ localStorage.setItem("sawwiq_token",authToken);
 localStorage.setItem("sawwiq_user",JSON.stringify(currentUser));
 await loadAdminOrders();
 await loadAdminServices();
+loadAdminPaymentSettings();
 loadAdminCustomers();
 updateAuthUI();
 const card=document.getElementById("adminLoginCard");
@@ -4208,6 +4217,63 @@ ${escapeHTML(status)}
 
 </select>`;
 
+}
+
+// ===== وسائل التحويل من لوحة الإدارة (النوع في الكود، والأرقام هنا) =====
+let adminPaymentCache = null;
+
+async function loadAdminPaymentSettings(force){
+const box = document.getElementById("adminPaymentsList");
+const card = document.getElementById("adminPaymentsCard");
+if(!box || !card) return;
+if(adminPaymentCache && !force){ renderAdminPaymentSettings(); return; }
+try{
+const response = await fetch(API_BASE + "/api/admin/payment-settings", { headers: adminHeaders() });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة وسائل التحويل.");
+adminPaymentCache = { types: data.types || [], methods: data.methods || [] };
+card.style.display = "block";
+renderAdminPaymentSettings();
+}catch(error){
+card.style.display = "block";
+box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة وسائل التحويل.") + '</div>';
+}
+}
+
+function renderAdminPaymentSettings(){
+const box = document.getElementById("adminPaymentsList");
+if(!box || !adminPaymentCache) return;
+const saved = {};
+adminPaymentCache.methods.forEach(function(m){ saved[m.key] = m; });
+box.innerHTML = adminPaymentCache.types.map(function(type){
+const current = saved[type.key] || { details: "", enabled: false };
+return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #1e293b">' +
+'<div style="width:130px;font-size:13.5px">' + escapeHTML(type.label) + (type.country ? ' <span style="color:#64748b;font-size:12px">(' + escapeHTML(type.country) + ')</span>' : '') + '</div>' +
+'<input type="text" data-pay-key="' + escapeHTML(type.key) + '" value="' + escapeHTML(current.details || "") + '" placeholder="رقم الاستلام" style="flex:1;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;direction:ltr">' +
+'<label style="font-size:12.5px;color:#94a3b8;display:flex;align-items:center;gap:4px"><input type="checkbox" data-pay-enabled="' + escapeHTML(type.key) + '"' + (current.enabled ? ' checked' : '') + '> مفعّلة</label>' +
+'</div>';
+}).join("");
+}
+
+async function saveAdminPaymentSettings(){
+const box = document.getElementById("adminPaymentsList");
+const note = document.getElementById("adminPaymentsNote");
+if(!box || !adminPaymentCache) return;
+const methods = adminPaymentCache.types.map(function(type){
+const input = box.querySelector('input[data-pay-key="' + type.key + '"]');
+const toggle = box.querySelector('input[data-pay-enabled="' + type.key + '"]');
+return { key: type.key, label: type.label, details: String(input ? input.value : "").trim(), enabled: Boolean(toggle && toggle.checked) };
+});
+try{
+const response = await fetch(API_BASE + "/api/admin/payment-settings", { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ methods: methods }) });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر حفظ وسائل التحويل.");
+adminPaymentCache = { types: adminPaymentCache.types, methods: data.methods || [] };
+renderAdminPaymentSettings();
+if(note){ note.style.display = "block"; note.textContent = "تم الحفظ — الوسائل اللي من غير رقم استلام مش هتظهر للعميل."; }
+}catch(error){
+if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر حفظ وسائل التحويل."; }
+}
 }
 
 function renderAdmin(){
@@ -5532,10 +5598,14 @@ try{
 const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(orderId) + "/payment", { headers: { "Authorization": "Bearer " + authToken } });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة حالة الدفع.");
-const methods = (data.methods || []).map(function(m){
-return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
-'<b>' + escapeHTML(m.label) + '</b><br><span style="font-size:13px;direction:ltr;display:inline-block">' + escapeHTML(m.details || "") + '</span></div>';
-}).join("") || '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل.</div>';
+const methods = (data.methods || []).map(function(m, index){
+return '<label style="display:block;text-align:right;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin:6px 0;cursor:pointer">' +
+'<input type="radio" name="payMethodPick" value="' + escapeHTML(m.key) + '"' + (index === 0 ? ' checked' : '') + ' style="width:auto;padding:0;margin:0 0 0 6px;vertical-align:-2px">' +
+'<b>' + escapeHTML(m.label) + '</b>' + (m.country ? ' <span style="font-size:12px;color:#64748b">(' + escapeHTML(m.country) + ')</span>' : '') +
+'<div style="font-size:16px;direction:ltr;text-align:right;font-weight:700;margin-top:6px;word-break:break-all">' + escapeHTML(m.details || "") + '</div>' +
+'<a href="#" data-wallet="' + escapeHTML(m.details || "") + '" onclick="copyWalletNumber(event, this)" style="font-size:12px;color:#2563eb;text-decoration:none">نسخ الرقم</a>' +
+'</label>';
+}).join("") || '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل برقم استلام — كلّم الدعم.</div>';
 const statusText = data.status === "confirmed"
 ? '<div style="color:#166534;font-weight:700">✅ العمولة اتأكدت ' + (data.confirmedAt ? new Date(data.confirmedAt).toLocaleString("ar-LY") : "") + '</div>'
 : data.status === "proof_uploaded"
@@ -5548,10 +5618,11 @@ const upload = data.status === "confirmed" ? "" :
 '<input type="file" id="payProofFile" accept="image/png,image/jpeg,application/pdf" style="font-size:13px">' +
 '<button class="btn btn-primary" style="margin-top:8px" onclick="uploadPayProof()">رفع إثبات التحويل</button>' +
 '<div style="font-size:12px;color:#64748b;margin-top:6px">الإثبات مش تأكيد — الإدارة بتراجع وصول المبلغ وبعدها بتأكد.</div>' +
+'<div style="font-size:12px;color:#64748b;margin-top:4px">لو واجهت مشكلة في التحويل كلّم الدعم على واتساب.</div>' +
 '</div>';
 body.innerHTML =
 '<div>مبلغ عمولة سَوِّق المستحق: <b>$' + Number(data.amount || 0).toFixed(2) + '</b> <span style="font-size:12px;color:#64748b">(ميزانية الإعلان بتتدفع لميتا من حسابك — مش من هنا)</span></div>' +
-'<div style="margin-top:8px">وسيلة التحويل:</div>' + methods +
+'<div style="margin-top:8px">حوّل المبلغ على الرقم اللي جنب الوسيلة، وبعدها ارفع الإيصال:</div>' + methods +
 '<div style="margin-top:8px">' + statusText + '</div>' + upload;
 }catch(error){
 body.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة حالة الدفع.") + '</div>';
@@ -5566,10 +5637,15 @@ if(note){ note.style.display = "block"; note.textContent = "اختار ملف ا
 return;
 }
 const file = input.files[0];
+const picked = document.querySelector('input[name="payMethodPick"]:checked');
+if(!picked){
+if(note){ note.style.display = "block"; note.textContent = "اختار وسيلة التحويل الأول."; }
+return;
+}
 try{
 const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(payOrderId) + "/payment-proof", {
 method: "POST",
-headers: { "Content-Type": file.type, "x-file-name": encodeURIComponent(file.name), "Authorization": "Bearer " + authToken },
+headers: { "Content-Type": file.type, "x-file-name": encodeURIComponent(file.name), "x-payment-method": picked.value, "Authorization": "Bearer " + authToken },
 body: file
 });
 const data = await response.json().catch(function(){ return null; });
@@ -5579,6 +5655,17 @@ await openPayCard(payOrderId);
 }catch(error){
 if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر رفع الإثبات."; }
 }
+}
+
+function copyWalletNumber(event, button){
+if(event){ event.preventDefault(); event.stopPropagation(); }
+const value = button && button.dataset ? button.dataset.wallet || "" : "";
+if(!value) return;
+try{
+navigator.clipboard.writeText(value);
+button.textContent = "اتنسخ ✓";
+setTimeout(function(){ button.textContent = "نسخ الرقم"; }, 1500);
+}catch(error){}
 }
 
 async function loadPaymentMethods(){
@@ -5600,8 +5687,8 @@ return;
 if(staticGrid) staticGrid.style.display = "none";
 box.innerHTML = data.methods.map(function(m){
 return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
-'<b>' + escapeHTML(m.label) + '</b><br><span style="direction:ltr;display:inline-block;font-size:13px">' + escapeHTML(m.details || "") + '</span></div>';
-}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">التحويل بيتم على وسيلة من دول، وبعدها ترفع الإثبات من طلبك.</div>';
+'<b>' + escapeHTML(m.label) + '</b>' + (m.country ? ' <span style="font-size:12px;color:#64748b">(' + escapeHTML(m.country) + ')</span>' : '') + '</div>';
+}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">رقم الاستلام بيظهر جوه الطلب بعد تأكيده. للاستفسار كلّم الدعم على واتساب.</div>';
 }catch(error){
 box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر تحميل الوسائل.") + '</div>';
 }

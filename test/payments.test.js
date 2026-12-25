@@ -26,8 +26,10 @@ async function adminToken() {
 
 async function customerWithCampaign() {
   const email = unique("paycustomer");
-  await app.register(email, "CustPass12345!");
-  const login = await app.api("/api/auth/login", { method: "POST", body: { email, password: "CustPass12345!" } });
+  // التسجيل بيرجع توكن جاهز — مش محتاجين تسجيل دخول تاني (حد المحاولات 20/دقيقة)
+  const registered = await app.register(email, "CustPass12345!");
+  assert.equal(registered.status, 201, registered.text);
+  const login = { json: { token: registered.json.token } };
   const order = await app.api("/api/orders", {
     method: "POST",
     token: login.json.token,
@@ -39,13 +41,45 @@ async function customerWithCampaign() {
 
 const setMethods = (token, methods) => app.api("/api/admin/payment-settings", { method: "PUT", token, body: { methods } });
 const getPayment = (token, code) => app.api(`/api/orders/${code}/payment`, { token });
-const uploadProof = (token, code, body = PNG, mime = "image/png") =>
-  app.api(`/api/orders/${code}/payment-proof`, {
+// جلسة عميل واحدة تتشارك بين الاختبارات (حد الدخول 20/دقيقة لكل حساب)
+let sharedCustomer = null;
+async function sharedSession() {
+  if (!sharedCustomer) sharedCustomer = await customerWithCampaign();
+  return sharedCustomer;
+}
+async function newOrderFor(session) {
+  const order = await app.api("/api/orders", {
+    method: "POST",
+    token: session.token,
+    body: { activityName: "متجر إضافي", websiteUrl: "https://example.com", budget: 100, country: "ليبيا", packageKey: "growth" }
+  });
+  assert.equal(order.status, 201, order.text);
+  return order.json.order;
+}
+
+let walletReady = false;
+// المحافظ: النوع في الكود، والرقم من إعدادات الأدمن — الاختبار بيضبط رقم تجريبي مش حقيقي
+async function ensureWallet() {
+  if (walletReady) return;
+  const admin = await adminToken();
+  const saved = await setMethods(admin, [
+    { key: "vodafone_cash", label: "فودافون كاش", details: "0100-TEST-WALLET", enabled: true },
+    { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
+    { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: false }
+  ]);
+  assert.equal(saved.status, 200, saved.text);
+  walletReady = true;
+}
+
+const uploadProof = async (token, code, body = PNG, mime = "image/png") => {
+  await ensureWallet();
+  return app.api(`/api/orders/${code}/payment-proof`, {
     method: "POST",
     token,
     raw: body,
-    headers: { "Content-Type": mime, "x-file-name": encodeURIComponent("إثبات-التحويل.png"), "x-payment-method": "usdt" }
+    headers: { "Content-Type": mime, "x-file-name": encodeURIComponent("إثبات-التحويل.png"), "x-payment-method": "vodafone_cash" }
   });
+};
 
 test("الأدمن يضبط وسائل التحويل، والعميل يشوف المبلغ والوسائل", async () => {
   const admin = await adminToken();
@@ -182,4 +216,73 @@ test("وسائل التحويل المعتمدة متاحة لأي مستخدم 
   assert.equal(res.status, 200, res.text);
   assert.equal(res.json.methods.length, 1);
   assert.equal(res.json.methods[0].key, "usdt");
+  assert.equal(res.json.methods[0].details, undefined, "أرقام المحافظ مش بتظهر في القائمة العامة");
+});
+
+test("وسيلة من غير رقم استلام مش بتظهر للعميل خالص", async () => {
+  const admin = await adminToken();
+  const saved = await setMethods(admin, [
+    { key: "vodafone_cash", label: "فودافون كاش", details: "0100-TEST-WALLET", enabled: true },
+    { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
+    { key: "etisalat_cash", label: "اتصالات كاش", details: "   ", enabled: true }
+  ]);
+  assert.equal(saved.status, 200, saved.text);
+
+  const customer = await customerWithCampaign();
+  const list = await app.api("/api/payment-methods", { token: customer.token });
+  assert.equal(list.status, 200, list.text);
+  assert.deepEqual(list.json.methods.map((m) => m.key), ["vodafone_cash"], "اللي من غير رقم مش موجود");
+
+  const view = await getPayment(customer.token, customer.order.id);
+  assert.equal(view.status, 200, view.text);
+  assert.deepEqual(view.json.methods.map((m) => m.key), ["vodafone_cash"]);
+  assert.equal(view.json.methods[0].details, "0100-TEST-WALLET");
+});
+
+test("رقم المحفظة لصاحب الطلب بس، وبعد تأكيد الطلب", async () => {
+  const admin = await adminToken();
+  await ensureWallet();
+  const customer = await sharedSession();
+
+  // الأدمن مش صاحب الطلب — برضه مبيشوفش بيانات التحويل من المسار ده
+  const stranger = await getPayment(admin, customer.order.id);
+  assert.equal(stranger.status, 404, "حد تاني مش بيشوف بيانات الطلب");
+
+  const ok = await getPayment(customer.token, customer.order.id);
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.json.methods.length, 1);
+
+  const cancelled = await app.api(`/api/admin/orders/${customer.order.id}`, {
+    method: "PATCH",
+    token: admin,
+    body: { status: "ملغي ❌" }
+  });
+  assert.equal(cancelled.status, 200, cancelled.text);
+
+  const blocked = await getPayment(customer.token, customer.order.id);
+  assert.equal(blocked.status, 403, "طلب ملغي مش بيوري أرقام تحويل");
+  assert.equal(blocked.json.code, "order_not_confirmed");
+  assert.equal(blocked.json.methods, undefined);
+});
+
+test("رفع إثبات بوسيلة مش معتمدة أو من غير وسيلة بيترفض", async () => {
+  const session = await sharedSession();
+  const customer = { token: session.token, order: await newOrderFor(session) };
+  const bad = await app.api(`/api/orders/${customer.order.id}/payment-proof`, {
+    method: "POST",
+    token: customer.token,
+    raw: PNG,
+    headers: { "Content-Type": "image/png", "x-file-name": "proof.png", "x-payment-method": "made_up_wallet" }
+  });
+  assert.equal(bad.status, 400, bad.text);
+  assert.equal(bad.json.code, "method_not_available");
+
+  const none = await app.api(`/api/orders/${customer.order.id}/payment-proof`, {
+    method: "POST",
+    token: customer.token,
+    raw: PNG,
+    headers: { "Content-Type": "image/png", "x-file-name": "proof.png" }
+  });
+  assert.equal(none.status, 400, none.text);
+  assert.equal(none.json.code, "method_not_available");
 });
