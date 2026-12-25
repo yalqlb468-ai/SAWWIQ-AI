@@ -87,6 +87,7 @@ test("المالك ينتج فيديو حقيقي من الماكينة ويرب
     method: "POST",
     token: ownerLogin.json.token,
     body: {
+      orderCode: orderId,
       slug: "studio-test",
       brandName: "متجر الاستوديو",
       tagline: "عطور أصلية في طرابلس",
@@ -109,18 +110,13 @@ test("المالك ينتج فيديو حقيقي من الماكينة ويرب
   assert.equal(job.status, "done", `المهمة: ${job.status} — ${job.error || ""} — ${(job.log || []).slice(-3).join(" | ")}`);
   assert.ok(job.output.size > 50000, `حجم الفيديو: ${job.output.size}`);
 
-  const attach = await app.api(`/api/studio/jobs/${jobId}/attach`, {
-    method: "POST",
-    token: ownerLogin.json.token,
-    body: { orderCode: orderId }
-  });
-  assert.equal(attach.status, 201, attach.text);
-  assert.equal(attach.json.file.mime, "video/mp4");
+  // الإنتاج بالطلب بيربط الفيديو تلقائيًا — مفيش ربط يدوي تاني
 
   // العميل يحمّل الفيديو اللي الماكينة طلعته
   const listed = await app.api(`/api/orders/${orderId}/deliverables`, { token: customer.token });
   assert.equal(listed.status, 200);
-  assert.equal(listed.json.files.length, 1);
+  assert.equal(listed.json.files.length, 1, `عدد الملفات: ${listed.json.files.length}`);
+  assert.equal(listed.json.files[0].mime, "video/mp4");
   const download = await fetch(app.base + listed.json.files[0].downloadUrl);
   assert.equal(download.status, 200);
   const buffer = Buffer.from(await download.arrayBuffer());
