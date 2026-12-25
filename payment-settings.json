@@ -5,20 +5,11 @@
       "label": "فودافون كاش",
       "details": "0100-TEST-WALLET",
       "enabled": true
-    },
-    {
-      "key": "zain_cash",
-      "label": "زين كاش",
-      "details": "",
-      "enabled": true
-    },
-    {
-      "key": "etisalat_cash",
-      "label": "اتصالات كاش",
-      "details": "",
-      "enabled": true
     }
   ],
-  "updatedAt": "2026-12-25T11:35:21.680Z",
-  "updatedBy": "cac8e73f-9659-45d0-b375-d1d099b69f1e"
+  "support": {
+    "whatsapp": "201000000000"
+  },
+  "updatedAt": "2026-12-25T11:38:20.163Z",
+  "updatedBy": "a54aa67b-9857-4bb7-9b06-8b3c2e911d7e"
 }

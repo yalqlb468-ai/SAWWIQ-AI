@@ -286,3 +286,34 @@ test("رفع إثبات بوسيلة مش معتمدة أو من غير وسيل
   assert.equal(none.status, 400, none.text);
   assert.equal(none.json.code, "method_not_available");
 });
+
+test("رقم الدعم اختياري: بيتحفظ من الإعدادات، ولو مش موجود مفيش لينك دعم", async () => {
+  const admin = await adminToken();
+  const customer = await sharedSession();
+
+  const empty = await app.api("/api/admin/payment-settings", {
+    method: "PUT",
+    token: admin,
+    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "" } }
+  });
+  assert.equal(empty.status, 200, empty.text);
+  const none = await app.api("/api/payment-methods", { token: customer.token });
+  assert.equal(none.json.support.whatsapp, "", "من غير رقم دعم مفيش لينك");
+
+  const saved = await app.api("/api/admin/payment-settings", {
+    method: "PUT",
+    token: admin,
+    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "+20 100 000 0000" } }
+  });
+  assert.equal(saved.status, 200, saved.text);
+  const withSupport = await app.api("/api/payment-methods", { token: customer.token });
+  assert.equal(withSupport.json.support.whatsapp, "201000000000", "بنخزن أرقام بس");
+  assert.equal(withSupport.json.methods[0].details, undefined, "رقم المحفظة لسه مش في القائمة العامة");
+
+  const bad = await app.api("/api/admin/payment-settings", {
+    method: "PUT",
+    token: admin,
+    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "call me" } }
+  });
+  assert.equal(bad.status, 400, "رقم دعم غير صالح بيترفض");
+});

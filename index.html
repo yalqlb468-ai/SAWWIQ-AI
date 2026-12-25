@@ -1580,7 +1580,7 @@ style="margin-top:25px"
 <h2>💳 طرق الدفع</h2>
 
 <p>
-اختر الطريقة المناسبة ثم أرسل الطلب للدعم عبر واتساب.
+اختار الباقة وأكّد الطلب، وبعدها بتلاقي المبلغ ورقم المحفظة ورفع إيصال التحويل جوه الطلب نفسه. واتساب للدعم بس لو احتجت مساعدة.
 </p>
 
 </div>
@@ -1653,13 +1653,15 @@ id="paymentOrderDetails"
 
 <button
 class="btn btn-success"
+id="paymentsPrimaryAction"
 style="width:100%;margin-top:15px"
-onclick="confirmPaymentAction()"
+onclick="goToOrderPayment()"
 >
 
-📲 تأكيد طريقة الدفع ومراسلة الدعم
+إكمال الطلب
 
 </button>
+<div id="paymentsSupportLink" style="display:none;margin-top:10px;text-align:center"></div>
 
 </div>
 
@@ -2112,6 +2114,11 @@ style="display:flex;align-items:end"
 <h3>💳 وسائل التحويل وأرقام الاستلام</h3>
 <p style="color:#64748b;font-size:13.5px;margin-bottom:10px">الوسيلة بتظهر للعميل بس لما يكون فيه رقم استلام مكتوب هنا. الأرقام مش بتظهر في أي صفحة عامة — بس جوه الطلب بعد تأكيده.</p>
 <div id="adminPaymentsList"></div>
+<div style="display:flex;align-items:center;gap:8px;padding:12px 0 0">
+<div style="width:130px;font-size:13.5px">واتساب الدعم</div>
+<input type="text" id="adminSupportWhatsapp" placeholder="رقم الدعم مع كود الدولة (اختياري)" style="flex:1;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;direction:ltr">
+</div>
+<div style="font-size:12px;color:#64748b;margin-top:4px">لو فاضي، مفيش لينك دعم هيظهر للعميل.</div>
 <button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminPaymentSettings()">حفظ وسائل التحويل</button>
 <div class="meta-note" id="adminPaymentsNote"></div>
 </div>
@@ -3556,7 +3563,35 @@ ${escapeHTML(order.status)}
 }
 
 
+async function goToOrderPayment(){
+
+if(!currentUser){
+
+openAuthModal();
+
+return;
+
+}
+
+const order = getLastOrder();
+
+navigate("dashboard");
+
+if(order){
+await openPayCard(order.id);
+}else{
+alert("اختار الباقة الأول وأكّد الطلب، وبعدها الدفع بيتم من جوه الطلب.");
+navigate("packages");
+}
+
+}
+
+// الزرار القديم بقى بيفتح الدفع جوه الطلب — مفيش واتساب في مسار الدفع
 async function confirmPaymentAction(){
+return goToOrderPayment();
+}
+
+async function legacyConfirmPaymentAction(){
 
 if(!currentUser){
 
@@ -4231,7 +4266,7 @@ try{
 const response = await fetch(API_BASE + "/api/admin/payment-settings", { headers: adminHeaders() });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة وسائل التحويل.");
-adminPaymentCache = { types: data.types || [], methods: data.methods || [] };
+adminPaymentCache = { types: data.types || [], methods: data.methods || [], support: data.support || { whatsapp: "" } };
 card.style.display = "block";
 renderAdminPaymentSettings();
 }catch(error){
@@ -4253,6 +4288,8 @@ return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border
 '<label style="font-size:12.5px;color:#94a3b8;display:flex;align-items:center;gap:4px"><input type="checkbox" data-pay-enabled="' + escapeHTML(type.key) + '"' + (current.enabled ? ' checked' : '') + '> مفعّلة</label>' +
 '</div>';
 }).join("");
+const supportInput = document.getElementById("adminSupportWhatsapp");
+if(supportInput) supportInput.value = (adminPaymentCache.support && adminPaymentCache.support.whatsapp) || "";
 }
 
 async function saveAdminPaymentSettings(){
@@ -4265,10 +4302,12 @@ const toggle = box.querySelector('input[data-pay-enabled="' + type.key + '"]');
 return { key: type.key, label: type.label, details: String(input ? input.value : "").trim(), enabled: Boolean(toggle && toggle.checked) };
 });
 try{
-const response = await fetch(API_BASE + "/api/admin/payment-settings", { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ methods: methods }) });
+const supportField = document.getElementById("adminSupportWhatsapp");
+const support = { whatsapp: String(supportField ? supportField.value : "").trim() };
+const response = await fetch(API_BASE + "/api/admin/payment-settings", { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ methods: methods, support: support }) });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر حفظ وسائل التحويل.");
-adminPaymentCache = { types: adminPaymentCache.types, methods: data.methods || [] };
+adminPaymentCache = { types: adminPaymentCache.types, methods: data.methods || [], support: data.support || support };
 renderAdminPaymentSettings();
 if(note){ note.style.display = "block"; note.textContent = "تم الحفظ — الوسائل اللي من غير رقم استلام مش هتظهر للعميل."; }
 }catch(error){
@@ -5668,6 +5707,21 @@ setTimeout(function(){ button.textContent = "نسخ الرقم"; }, 1500);
 }catch(error){}
 }
 
+function renderPaymentsSupport(support){
+const box = document.getElementById("paymentsSupportLink");
+const button = document.getElementById("paymentsPrimaryAction");
+const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
+if(button) button.textContent = authToken ? "إكمال الطلب والدفع" : "تسجيل الدخول لإكمال الطلب";
+if(!box) return;
+if(!number){
+box.style.display = "none";
+box.innerHTML = "";
+return;
+}
+box.style.display = "block";
+box.innerHTML = '<a href="https://wa.me/' + encodeURIComponent(number) + '" target="_blank" rel="noopener" style="font-size:12.5px;color:#2563eb;text-decoration:none">محتاج مساعدة؟ كلّم الدعم على واتساب</a>';
+}
+
 async function loadPaymentMethods(){
 const box = document.getElementById("paymentMethodsList");
 if(!box) return;
@@ -5688,7 +5742,8 @@ if(staticGrid) staticGrid.style.display = "none";
 box.innerHTML = data.methods.map(function(m){
 return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
 '<b>' + escapeHTML(m.label) + '</b>' + (m.country ? ' <span style="font-size:12px;color:#64748b">(' + escapeHTML(m.country) + ')</span>' : '') + '</div>';
-}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">رقم الاستلام بيظهر جوه الطلب بعد تأكيده. للاستفسار كلّم الدعم على واتساب.</div>';
+}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">رقم الاستلام بيظهر جوه الطلب بعد تأكيده.</div>';
+renderPaymentsSupport(data.support);
 }catch(error){
 box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر تحميل الوسائل.") + '</div>';
 }

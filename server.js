@@ -2363,6 +2363,12 @@ const PAYABLE_ORDER_STATUSES = [
   "تم تأكيد الدفع ✅"
 ];
 
+// رقم الدعم (واتساب) اختياري — بيتضبط من الإعدادات، ولو مش موجود مفيش لينك
+function cleanSupportWhatsapp(value) {
+  const digits = String(value || "").replace(/[^0-9]/g, "");
+  return digits.length >= 8 && digits.length <= 15 ? digits : "";
+}
+
 // الوسيلة بتظهر للعميل بس لو مفعّلة وعندها بيانات استلام مكتوبة — من غير رقم متسجل مش موجودة
 function visiblePaymentMethods(settings, options) {
   const withDetails = Boolean(options && options.withDetails);
@@ -2425,7 +2431,13 @@ async function writePaymentState(code, data) {
 // الأدمن: قراءة وكتابة وسائل التحويل (التفاصيل مش بتتطبع في أي لوج)
 app.get("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
   const settings = await readPaymentSettings();
-  return res.json({ success: true, methods: settings.methods, types: PAYMENT_METHOD_TYPES, updatedAt: settings.updatedAt || null });
+  return res.json({
+    success: true,
+    methods: settings.methods,
+    types: PAYMENT_METHOD_TYPES,
+    support: { whatsapp: (settings.support && settings.support.whatsapp) || "" },
+    updatedAt: settings.updatedAt || null
+  });
 });
 
 app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req, res) => {
@@ -2442,7 +2454,17 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
     if (!label) return res.status(400).json({ success: false, error: "كل وسيلة محتاجة اسم ومعرّف." });
     methods.push({ key, label, details, enabled: item.enabled !== false });
   }
-  const settings = { methods, updatedAt: new Date().toISOString(), updatedBy: String(req.adminUser?.id || "admin").slice(0, 36) };
+  const supportInput = req.body && req.body.support && typeof req.body.support === "object" ? req.body.support : null;
+  const supportWhatsapp = cleanSupportWhatsapp(supportInput ? supportInput.whatsapp : "");
+  if (supportInput && String(supportInput.whatsapp || "").trim() && !supportWhatsapp) {
+    return res.status(400).json({ success: false, error: "رقم الدعم لازم يكون أرقام بس (من ٨ لـ ١٥ رقم) مع كود الدولة." });
+  }
+  const settings = {
+    methods,
+    support: { whatsapp: supportWhatsapp },
+    updatedAt: new Date().toISOString(),
+    updatedBy: String(req.adminUser?.id || "admin").slice(0, 36)
+  };
   await writePaymentSettings(settings);
   console.log("[admin] payment_settings_updated", JSON.stringify({ count: methods.length }));
   return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt });
@@ -2451,7 +2473,12 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
 // أي مستخدم مسجل: أسماء الوسائل المعتمدة بس — أرقام المحافظ مش بتظهر في أي صفحة عامة
 app.get("/api/payment-methods", requireAuth, async (req, res) => {
   const settings = await readPaymentSettings();
-  return res.json({ success: true, methods: visiblePaymentMethods(settings) });
+  const support = cleanSupportWhatsapp(settings.support && settings.support.whatsapp);
+  return res.json({
+    success: true,
+    methods: visiblePaymentMethods(settings),
+    support: { whatsapp: support }
+  });
 });
 
 // العميل: مبلغ العمولة + وسائل التحويل المتاحة + حالة الدفع

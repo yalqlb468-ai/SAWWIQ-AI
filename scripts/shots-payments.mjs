@@ -43,7 +43,7 @@ const save = await app.api("/api/admin/payment-settings", {
     { key: "vodafone_cash", label: "فودافون كاش", details: "01000000002", enabled: true },
     { key: "etisalat_cash", label: "اتصالات كاش", details: "", enabled: true },
     { key: "usdt_trc20", label: "USDT TRC20", details: "", enabled: false }
-  ] }
+  ], support: { whatsapp: "201000000000" } }
 });
 console.log("settings:", save.status, JSON.stringify(save.json && save.json.methods));
 
@@ -107,7 +107,11 @@ try {
   await page.evaluate(() => navigate("payments"));
   await new Promise((r) => setTimeout(r, 1500));
   const publicText = await page.$eval("#payments", (el) => el.innerText.replace(/\s+/g, " "));
-  console.log("payments page has number?", /01000000002|0790000001/.test(publicText));
+  console.log("payments page has wallet number?", /01000000002|0790000001/.test(publicText));
+  console.log("payments page text:", publicText.slice(0, 600));
+  const btnText = await page.$eval("#paymentsPrimaryAction", (el) => el.innerText.trim());
+  const supportShown = await page.$eval("#paymentsSupportLink", (el) => getComputedStyle(el).display !== "none").catch(() => false);
+  console.log("primary button:", btnText, "| support link:", supportShown);
   await page.screenshot({ path: `${OUT}/04-صفحة-الدفع-العامة.png`, fullPage: true });
 } finally {
   await browser.close();
