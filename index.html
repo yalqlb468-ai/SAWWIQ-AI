@@ -1595,7 +1595,7 @@ style="margin-top:25px"
 <h2>💳 طرق الدفع</h2>
 
 <p>
-اختار الباقة وأكّد الطلب، وبعدها بتلاقي المبلغ ورقم المحفظة ورفع إيصال التحويل جوه الطلب نفسه. واتساب للدعم بس لو احتجت مساعدة.
+اختار الباقة وأكّد الطلب، وبعدها بتلاقي المبلغ ورقم المحفظة وكتابة مرجع التحويل جوه الطلب نفسه. واتساب للدعم بس لو احتجت مساعدة.
 </p>
 
 </div>
@@ -2028,7 +2028,7 @@ onchange="renderAdmin()"
 في انتظار الدفع
 </option>
 
-<option value="في انتظار تأكيد التحويل عبر الواتساب 📞">
+<option value="في انتظار تأكيد التحويل 📞">
 في انتظار التأكيد
 </option>
 
@@ -2070,6 +2070,7 @@ style="display:flex;align-items:end"
 <h3>💵 أسعار الخدمات</h3>
 <p style="color:#64748b;font-size:13.5px;margin-bottom:10px">السعر اللي بيتحفظ هنا هو اللي العميل بيشوفه وبيتدفع عليه في الطلبات الجديدة. التعديل بيتم على السيرفر، والكتالوج الأصلي بيفضل مرجع.</p>
 <div id="adminServicesList"></div>
+<div style="font-size:12px;color:#9a3412;margin:6px 0">تنبيه: تعديل السعر هنا مؤقت على الخطة الحالية — القيمة المعتمدة هي اللي في النسخة المنشورة.</div>
 <button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminServices()">حفظ الأسعار</button>
 <div class="meta-note" id="adminServicesNote"></div>
 </div>
@@ -2082,6 +2083,7 @@ style="display:flex;align-items:end"
 <input type="text" id="adminSupportWhatsapp" placeholder="رقم الدعم مع كود الدولة (اختياري)" style="flex:1;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;direction:ltr">
 </div>
 <div style="font-size:12px;color:#64748b;margin-top:4px">لو فاضي، مفيش لينك دعم هيظهر للعميل.</div>
+<div style="font-size:12px;color:#9a3412;margin-top:6px">تنبيه: التعديل هنا مؤقت على الخطة الحالية (القرص مؤقت) — القيمة المعتمدة هي اللي في النسخة المنشورة.</div>
 <button class="btn btn-primary" style="margin-top:10px" onclick="saveAdminPaymentSettings()">حفظ وسائل التحويل</button>
 <div class="meta-note" id="adminPaymentsNote"></div>
 </div>
@@ -4178,7 +4180,7 @@ adminNote(error.message||"تعذر الدخول.");
 
 const CAMPAIGN_STATUS_OPTIONS = [
 "في انتظار الدفع 💳",
-"في انتظار تأكيد التحويل عبر الواتساب 📞",
+"في انتظار تأكيد التحويل 📞",
 "تم تأكيد الدفع ✅",
 "جاري التنفيذ 🚀",
 "تم الانتهاء 🎉"
@@ -4291,6 +4293,50 @@ if(note){ note.style.display = "block"; note.textContent = error.message || "ت�
 }
 }
 
+// خلية الدفع في لوحة الإدارة: الحالة والمرجع وأزرار المراجعة
+function adminPaymentCell(o){
+const status = o.paymentStatus || "none";
+const label = status === "confirmed" ? "✅ مؤكد"
+: status === "pending_review" ? "⏳ مستني مراجعة"
+: status === "rejected" ? "❌ مرفوض"
+: "—";
+let html = '<div style="font-size:12px">' + escapeHTML(o.payment || "—") + '</div>';
+html += '<div style="font-size:11px;color:#94a3b8">' + label + '</div>';
+if(o.paymentReference){ html += '<div style="font-size:11px;color:#94a3b8;direction:ltr;text-align:right">' + escapeHTML(o.paymentReference) + '</div>'; }
+if(status === "pending_review" || status === "rejected"){
+html += '<button class="btn" style="padding:4px 8px;font-size:11px;margin-top:4px" onclick="adminConfirmPayment(\'' + o.id + '\')">تأكيد وصول المبلغ</button>';
+html += '<button class="btn btn-danger" style="padding:4px 8px;font-size:11px;margin-top:4px;margin-inline-start:4px" onclick="adminRejectPayment(\'' + o.id + '\')">رفض</button>';
+}
+return html;
+}
+
+async function adminConfirmPayment(orderId){
+if(!confirm("متأكد إن المبلغ وصل فعلًا للوسيلة دي؟ التأكيد بيفتح التشغيل على الطلب.")) return;
+try{
+const response = await fetch(API_BASE + "/api/admin/orders/" + encodeURIComponent(orderId) + "/payment/confirm", { method: "POST", headers: adminHeaders(), body: JSON.stringify({}) });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تأكيد الدفع.");
+await loadAdminOrders();
+renderAdmin();
+}catch(error){
+alert(error.message || "تعذر تأكيد الدفع.");
+}
+}
+
+async function adminRejectPayment(orderId){
+const note = prompt("سبب الرفض (بيوصل للعميل):", "المبلغ مش مطابق");
+if(note === null) return;
+try{
+const response = await fetch(API_BASE + "/api/admin/orders/" + encodeURIComponent(orderId) + "/payment/reject", { method: "POST", headers: adminHeaders(), body: JSON.stringify({ note: note }) });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر رفض التحويل.");
+await loadAdminOrders();
+renderAdmin();
+}catch(error){
+alert(error.message || "تعذر رفض التحويل.");
+}
+}
+
 function renderAdmin(){
 
 const filter =
@@ -4331,8 +4377,7 @@ Number(o.fee) || 0;
 
 if(
 o.status === "في انتظار الدفع 💳" ||
-o.status ===
-"في انتظار تأكيد التحويل عبر الواتساب 📞"
+(o.status === "في انتظار تأكيد التحويل 📞" || o.status === "في انتظار تأكيد التحويل عبر الواتساب 📞")
 ){
 
 pending++;
@@ -4435,7 +4480,7 @@ $${Number(o.totalInternal || 0).toFixed(2)}
 </td>
 
 <td>
-${escapeHTML(o.payment)}
+${adminPaymentCell(o)}
 </td>
 
 <td>
@@ -5626,82 +5671,56 @@ const soonInfo = (data.soon || []).length
 : "";
 const statusText = data.status === "confirmed"
 ? '<div style="color:#166534;font-weight:700">✅ العمولة اتأكدت ' + (data.confirmedAt ? new Date(data.confirmedAt).toLocaleString("ar-LY") : "") + '</div>'
-: data.status === "proof_uploaded"
-? '<div style="color:#9a3412;font-weight:700">⏳ الإثبات مستني مراجعة الإدارة — مش دفع مؤكد</div>'
+: data.status === "pending_review"
+? '<div style="color:#9a3412;font-weight:700">⏳ التحويل متسجل ومستني مراجعة الإدارة — مش دفع مؤكد</div>' + (data.reference ? '<div style="font-size:12px;color:#64748b">مرجع التحويل: ' + escapeHTML(data.reference) + '</div>' : '')
 : data.status === "rejected"
-? '<div style="color:#b91c1c;font-weight:700">❌ الإثبات اترفض: ' + escapeHTML(data.note || "") + ' — ارفع إثبات جديد</div>'
-: '<div style="color:#475569">مفيش إثبات مرفوع لسه.</div>';
+? '<div style="color:#b91c1c;font-weight:700">❌ التحويل اترفض: ' + escapeHTML(data.note || "") + ' — تقدر تكتب المرجع تاني</div>'
+: '<div style="color:#475569">مفيش تحويل متسجل لسه.</div>';
 const upload = data.status === "confirmed" ? "" :
 '<div style="margin-top:10px">' +
-'<input type="file" id="payProofFile" accept="image/png,image/jpeg,application/pdf" style="font-size:13px">' +
-'<button class="btn btn-primary" style="margin-top:8px" onclick="uploadPayProof()">رفع إثبات التحويل</button>' +
-'<div style="font-size:12px;color:#64748b;margin-top:6px">الإثبات مش تأكيد — الإدارة بتراجع وصول المبلغ وبعدها بتأكد.</div>' +
-'<div style="font-size:12px;color:#64748b;margin-top:4px">لو واجهت مشكلة في التحويل كلّم الدعم على واتساب.</div>' +
+'<input type="text" id="payReference" maxlength="120" placeholder="مرجع التحويل (رقم العملية أو اسم المُحوِّل)" style="width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1">' +
+'<button class="btn btn-primary" style="margin-top:8px" onclick="submitTransfer()">تم التحويل</button>' +
+'<div style="font-size:12px;color:#64748b;margin-top:6px">المرجع مش تأكيد دفع — الإدارة بتتحقق من وصول المبلغ بنفسها وبعدها بتأكد.</div>' +
 '</div>';
 body.innerHTML =
 '<div>مبلغ عمولة سَوِّق المستحق: <b>$' + Number(data.amount || 0).toFixed(2) + '</b> <span style="font-size:12px;color:#64748b">(ميزانية الإعلان بتتدفع لميتا من حسابك — مش من هنا)</span></div>' +
-'<div style="margin-top:8px">حوّل المبلغ على الرقم اللي جنب الوسيلة، وبعدها ارفع الإيصال:</div>' + methods +
+'<div style="margin-top:8px">حوّل المبلغ على الرقم اللي جنب الوسيلة، وبعدها اكتب مرجع التحويل واضغط «تم التحويل»:</div>' + methods +
 '<div style="margin-top:8px">' + statusText + '</div>' + soonInfo + upload;
 }catch(error){
 body.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة حالة الدفع.") + '</div>';
 }
 }
 
-async function uploadPayProof(){
+async function submitTransfer(){
 const note = document.getElementById("payNote");
-const input = document.getElementById("payProofFile");
-if(!payOrderId || !input || !input.files || !input.files.length){
-if(note){ note.style.display = "block"; note.textContent = "اختار ملف الإثبات الأول."; }
+const input = document.getElementById("payReference");
+const picked = document.querySelector('input[name="payMethodPick"]:checked');
+if(!payOrderId){
+if(note){ note.style.display = "block"; note.textContent = "افتح الطلب الأول."; }
 return;
 }
-const file = input.files[0];
-const picked = document.querySelector('input[name="payMethodPick"]:checked');
 if(!picked){
 if(note){ note.style.display = "block"; note.textContent = "اختار وسيلة التحويل الأول."; }
 return;
 }
-try{
-const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(payOrderId) + "/payment-proof", {
-method: "POST",
-headers: { "Content-Type": file.type, "x-file-name": encodeURIComponent(file.name), "x-payment-method": picked.value, "Authorization": "Bearer " + authToken },
-body: file
-});
-const data = await response.json().catch(function(){ return null; });
-if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر رفع الإثبات.");
-if(note){ note.style.display = "block"; note.textContent = "اترفع الإثبات — مستني مراجعة الإدارة."; }
-await openPayCard(payOrderId);
-}catch(error){
-if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر رفع الإثبات."; }
-}
-}
-
-function copyWalletNumber(event, button){
-if(event){ event.preventDefault(); event.stopPropagation(); }
-const value = button && button.dataset ? button.dataset.wallet || "" : "";
-if(!value) return;
-try{
-navigator.clipboard.writeText(value);
-button.textContent = "اتنسخ ✓";
-setTimeout(function(){ button.textContent = "نسخ الرقم"; }, 1500);
-}catch(error){}
-}
-
-// أيقونة دعم واتساب: أيقونة بس من غير أي رقم مكتوب، وبتظهر فقط لو الرقم مضبوط في الإعدادات
-function applySupportWhatsapp(support){
-const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
-const icon = document.getElementById("supportWhatsappIcon");
-const box = document.getElementById("paymentsSupportLink");
-const button = document.getElementById("paymentsPrimaryAction");
-if(button) button.textContent = authToken ? "إكمال الطلب والدفع" : "تسجيل الدخول لإكمال الطلب";
-if(box){ box.style.display = "none"; box.innerHTML = ""; }
-if(!icon) return;
-if(!number){
-icon.style.display = "none";
-icon.removeAttribute("href");
+const reference = String(input ? input.value : "").trim();
+if(reference.length < 3){
+if(note){ note.style.display = "block"; note.textContent = "اكتب مرجع التحويل (رقم العملية أو اسم المُحوِّل)."; }
 return;
 }
-icon.setAttribute("href", "https://wa.me/" + number);
-icon.style.display = "flex";
+try{
+const response = await fetch(API_BASE + "/api/orders/" + encodeURIComponent(payOrderId) + "/payment/transfer", {
+method: "POST",
+headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
+body: JSON.stringify({ method: picked.value, reference: reference })
+});
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تسجيل التحويل.");
+if(note){ note.style.display = "block"; note.textContent = "اتسجل التحويل — مستني مراجعة الإدارة."; }
+await openPayCard(payOrderId);
+}catch(error){
+if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر تسجيل التحويل."; }
+}
 }
 
 async function loadPaymentMethods(){

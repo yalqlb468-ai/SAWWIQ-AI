@@ -436,9 +436,16 @@ const ORDER_PACKAGES = {
   pro: { name: "الاحتراف", fee: 10, min: 500, max: 1000 }
 };
 
+// الحالة القديمة كانت بتذكر واتساب — بنقبلها للصفوف القديمة بس، والجديدة من غير واتساب
+const LEGACY_AWAITING_TRANSFER = "في انتظار تأكيد التحويل عبر الواتساب 📞";
+const AWAITING_TRANSFER = "في انتظار تأكيد التحويل 📞";
+function isAwaitingTransfer(status) {
+  return status === AWAITING_TRANSFER || status === LEGACY_AWAITING_TRANSFER;
+}
+
 const ORDER_STATUSES = [
   "في انتظار الدفع 💳",
-  "في انتظار تأكيد التحويل عبر الواتساب 📞",
+  AWAITING_TRANSFER,
   "تم تأكيد الدفع ✅",
   "جاري التنفيذ 🚀",
   "تم الانتهاء 🎉"
@@ -602,7 +609,9 @@ function mapOrder(row, options = {}) {
     // نوع الطلب: حملة إعلانية أو خدمة إبداعية (الواجهة بتفصل بينهم بالحقل ده)
     packageKey: row.package_key || "",
     percentage: Number(row.fee_percent),
-    payment: row.payment_method,
+    payment: parsePaymentState(row.payment_method).method,
+    paymentStatus: parsePaymentState(row.payment_method).status,
+    paymentReference: parsePaymentState(row.payment_method).reference,
     date: new Date(row.created_at).toLocaleString("ar-EG"),
     status: row.status
   };
@@ -1791,24 +1800,37 @@ app.patch("/api/orders/:orderCode", requireAuth, async (req, res) => {
     }
 
     // التحقق من طريقة الدفع بعد التأكد إن الطلب بتاع صاحبه
-    if (paymentMethod && !PAYMENT_METHODS.includes(paymentMethod)) {
-      return res.status(400).json({ success: false, error: "طريقة الدفع غير صالحة." });
+    if (paymentMethod) {
+      const settings = await readPaymentSettings();
+      const allowedKeys = visiblePaymentMethods(settings).map((m) => m.key);
+      const legacyLabels = PAYMENT_METHODS;
+      if (!allowedKeys.includes(paymentMethod) && !legacyLabels.includes(paymentMethod)) {
+        return res.status(400).json({ success: false, error: "طريقة الدفع غير صالحة." });
+      }
     }
 
     const patch = { updated_at: new Date().toISOString() };
-    if (paymentMethod) patch.payment_method = paymentMethod;
+    const currentState = parsePaymentState(row.payment_method);
+    if (paymentMethod) {
+      patch.payment_method = serializePaymentState({
+        ...currentState,
+        method: paymentMethod,
+        status: currentState.status === "confirmed" ? "confirmed" : "pending_review",
+        updatedAt: new Date().toISOString()
+      });
+    }
 
     if (confirmPayment) {
       if (isCreativeOrder(row)) {
         return res.status(400).json({ success: false, error: "تأكيد الدفع متاح لطلبات الحملات فقط." });
       }
-      if (row.status !== "في انتظار الدفع 💳" && row.status !== "في انتظار تأكيد التحويل عبر الواتساب 📞") {
+      if (row.status !== "في انتظار الدفع 💳" && !isAwaitingTransfer(row.status)) {
         return res.status(409).json({ success: false, error: "الطلب مش في حالة تسمح بتأكيد الدفع." });
       }
-      if (!row.payment_method && !paymentMethod) {
+      if (currentState.status === "none" && !paymentMethod) {
         return res.status(400).json({ success: false, error: "اختار طريقة الدفع الأول." });
       }
-      patch.status = "في انتظار تأكيد التحويل عبر الواتساب 📞";
+      patch.status = AWAITING_TRANSFER;
     }
 
     const rows = await supabaseOrdersRequest(filter, "PATCH", patch);
@@ -2363,7 +2385,8 @@ const PAYMENT_METHOD_TYPE_MAP = new Map(PAYMENT_METHOD_TYPES.map((t) => [t.key, 
 // الطلب لازم يكون في حالة بتستقبل دفع عشان تظهر له بيانات الاستلام
 const PAYABLE_ORDER_STATUSES = [
   "في انتظار الدفع 💳",
-  "في انتظار تأكيد التحويل عبر الواتساب 📞",
+  AWAITING_TRANSFER,
+  LEGACY_AWAITING_TRANSFER,
   "تم تأكيد الدفع ✅"
 ];
 
@@ -2387,7 +2410,6 @@ function visiblePaymentMethods(settings, options) {
 }
 
 const PAYMENT_SETTINGS_KEY = "config/payment-settings.json";
-const PAYMENT_FILE_KEY = (code) => `orders/${String(code).replace(/[^0-9A-Za-z_-]/g, "")}/payment.json`;
 
 async function readPaymentSettings() {
   if (storageDriver === "supabase") {
@@ -2416,20 +2438,77 @@ async function writePaymentSettings(settings) {
   return settings;
 }
 
+/* =========================
+   حالة الدفع — جوه قاعدة البيانات من غير migration
+   العمود orders.payment_method (نص) بيشيل JSON لحالة الدفع.
+   أي قيمة قديمة مش JSON بتتعامل كطريقة دفع قديمة (توافق مع الصفوف الموجودة).
+========================= */
+const PAYMENT_STATE_VERSION = 1;
+
+function parsePaymentState(raw) {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return { status: "none", method: null, legacy: false };
+  if (value.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object") {
+        return {
+          status: String(parsed.status || "none"),
+          method: parsed.method ? String(parsed.method) : null,
+          amount: parsed.amount != null ? Number(parsed.amount) : null,
+          reference: parsed.reference ? String(parsed.reference) : null,
+          submittedAt: parsed.submittedAt || null,
+          confirmedAt: parsed.confirmedAt || null,
+          confirmedBy: parsed.confirmedBy || null,
+          rejectedAt: parsed.rejectedAt || null,
+          rejectedBy: parsed.rejectedBy || null,
+          note: parsed.note || null,
+          updatedAt: parsed.updatedAt || null,
+          legacy: false
+        };
+      }
+    } catch {}
+  }
+  // صيغة قديمة: العمود كان فيه اسم وسيلة الدفع كنص عادي
+  return { status: "none", method: value, legacy: true };
+}
+
+function serializePaymentState(state) {
+  return JSON.stringify({
+    v: PAYMENT_STATE_VERSION,
+    status: state.status || "none",
+    method: state.method || null,
+    amount: state.amount != null ? Number(state.amount) : null,
+    reference: state.reference || null,
+    submittedAt: state.submittedAt || null,
+    confirmedAt: state.confirmedAt || null,
+    confirmedBy: state.confirmedBy || null,
+    rejectedAt: state.rejectedAt || null,
+    rejectedBy: state.rejectedBy || null,
+    note: state.note || null,
+    updatedAt: state.updatedAt || new Date().toISOString()
+  });
+}
+
 async function readPaymentState(code) {
   try {
-    const raw = await storageGet(PAYMENT_FILE_KEY(code)).catch(() => null);
-    if (!raw) return { status: "none" };
-    const parsed = JSON.parse(raw.toString("utf8"));
-    return parsed && typeof parsed === "object" ? parsed : { status: "none" };
+    const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(code)}&select=order_code,payment_method`);
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return { status: "none", method: null, legacy: false };
+    return parsePaymentState(row.payment_method);
   } catch {
-    return { status: "none" };
+    return { status: "none", method: null, legacy: false };
   }
 }
 
-async function writePaymentState(code, data) {
-  await storagePut(PAYMENT_FILE_KEY(code), Buffer.from(JSON.stringify(data, null, 2), "utf8"), "application/json");
-  return data;
+async function writePaymentState(code, data, extraPatch) {
+  const next = { ...data, updatedAt: new Date().toISOString() };
+  await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(code)}`, "PATCH", {
+    payment_method: serializePaymentState(next),
+    updated_at: new Date().toISOString(),
+    ...(extraPatch || {})
+  });
+  return next;
 }
 
 // الأدمن: قراءة وكتابة وسائل التحويل (التفاصيل مش بتتطبع في أي لوج)
@@ -2513,8 +2592,9 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
       soon: SOON_PAYMENT_METHODS,
       status: state.status || "none",
       method: state.method || null,
-      proofName: state.proofName || null,
-      uploadedAt: state.uploadedAt || null,
+      reference: state.reference || null,
+      submittedAt: state.submittedAt || null,
+      legacyMethod: state.legacy ? state.method : null,
       confirmedAt: state.confirmedAt || null,
       rejectedAt: state.rejectedAt || null,
       note: state.note || null
@@ -2525,55 +2605,50 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
   }
 });
 
-// العميل: رفع إثبات التحويل (صورة/PDF) — ده مش تأكيد دفع
-app.post(
-  "/api/orders/:orderCode/payment-proof",
-  requireAuth,
-  express.raw({ type: () => true, limit: "10mb" }),
-  async (req, res) => {
-    try {
-      const order = await ownOrder(req.params.orderCode, req.user.id);
-      if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
-      const state = await readPaymentState(order.order_code);
-      if (state.status === "confirmed") {
-        return res.status(409).json({ success: false, error: "الدفع متأكد خلاص." });
-      }
-      const mime = String(req.get("content-type") || "").split(";")[0].trim().toLowerCase();
-      if (!["image/png", "image/jpeg", "application/pdf"].includes(mime)) {
-        return res.status(400).json({ success: false, error: "الإثبات لازم يكون صورة أو PDF." });
-      }
-      if (!req.body || !req.body.length) {
-        return res.status(400).json({ success: false, error: "الملف فاضي." });
-      }
-      if (req.body.length > 10 * 1024 * 1024) {
-        return res.status(413).json({ success: false, error: "الإثبات أكبر من 10 ميجا." });
-      }
-      const method = String(req.get("x-payment-method") || "").trim().toLowerCase().slice(0, 40);
-      const settings = await readPaymentSettings();
-      const allowed = visiblePaymentMethods(settings).map((m) => m.key);
-      if (!method || !allowed.includes(method)) {
-        return res.status(400).json({ success: false, code: "method_not_available", error: "اختار وسيلة تحويل معتمدة الأول." });
-      }
-      const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
-      const key = `orders/${order.order_code}/proof-${randomBytes(6).toString("hex")}.${ext}`;
-      await storagePut(key, req.body, mime);
-      const next = {
-        status: "proof_uploaded",
+// العميل: يقول إنه حوّل المبلغ ويكتب مرجع التحويل — من غير أي ملف على السيرفر
+app.post("/api/orders/:orderCode/payment/transfer", requireAuth, async (req, res) => {
+  try {
+    const order = await ownOrder(req.params.orderCode, req.user.id);
+    if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
+    if (!PAYABLE_ORDER_STATUSES.includes(String(order.status || ""))) {
+      return res.status(403).json({ success: false, code: "order_not_confirmed", error: "بيانات التحويل بتظهر بعد تأكيد الطلب." });
+    }
+    const state = parsePaymentState(order.payment_method);
+    if (state.status === "confirmed") {
+      return res.status(409).json({ success: false, error: "الدفع متأكد خلاص." });
+    }
+    const method = String(req.body?.method || "").trim().toLowerCase().slice(0, 40);
+    const settings = await readPaymentSettings();
+    const allowed = visiblePaymentMethods(settings).map((m) => m.key);
+    if (!method || !allowed.includes(method)) {
+      return res.status(400).json({ success: false, code: "method_not_available", error: "اختار وسيلة تحويل معتمدة الأول." });
+    }
+    const reference = String(req.body?.reference || "").trim().slice(0, 120);
+    if (reference.length < 3) {
+      return res.status(400).json({ success: false, code: "reference_required", error: "اكتب مرجع التحويل (رقم العملية أو اسم المُحوِّل)." });
+    }
+    const next = await writePaymentState(
+      order.order_code,
+      {
+        status: "pending_review",
         method,
         amount: Number(order.fee_amount || 0),
-        proofKey: key,
-        proofName: decodeURIComponent(String(req.get("x-file-name") || "إثبات-التحويل")),
-        uploadedAt: new Date().toISOString()
-      };
-      await writePaymentState(order.order_code, next);
-      console.log("[payment] proof_uploaded", JSON.stringify({ order: order.order_code, size: req.body.length }));
-      return res.status(201).json({ success: true, payment: { status: next.status, uploadedAt: next.uploadedAt } });
-    } catch (error) {
-      logError("payment_proof_failed", error);
-      return res.status(500).json({ success: false, error: "تعذر حفظ الإثبات." });
-    }
+        reference,
+        submittedAt: new Date().toISOString(),
+        confirmedAt: null,
+        confirmedBy: null,
+        rejectedAt: null,
+        note: null
+      },
+      { status: AWAITING_TRANSFER }
+    );
+    console.log("[payment] transfer_declared", JSON.stringify({ order: order.order_code, method }));
+    return res.status(201).json({ success: true, payment: { status: next.status, reference: next.reference, submittedAt: next.submittedAt } });
+  } catch (error) {
+    logError("payment_transfer_failed", error);
+    return res.status(500).json({ success: false, error: "تعذر تسجيل التحويل." });
   }
-);
+});
 
 // الأدمن: تأكيد استلام العمولة (بعد مراجعة فعلية) — بيتسجل مين وإمتى وبأي مبلغ
 app.post("/api/admin/orders/:orderCode/payment/confirm", adminRateLimit, requireAdmin, async (req, res) => {
@@ -2581,9 +2656,10 @@ app.post("/api/admin/orders/:orderCode/payment/confirm", adminRateLimit, require
     const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
     const order = Array.isArray(rows) ? rows[0] : null;
     if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
-    const state = await readPaymentState(order.order_code);
-    if (state.status !== "proof_uploaded" && state.status !== "rejected") {
-      return res.status(409).json({ success: false, error: "مفيش إثبات تحويل مستني مراجعة." });
+    const state = parsePaymentState(order.payment_method);
+    const waiting = ["pending_review", "proof_uploaded", "rejected"];
+    if (!waiting.includes(state.status)) {
+      return res.status(409).json({ success: false, error: "مفيش تحويل مستني مراجعة." });
     }
     const next = {
       ...state,
@@ -2592,14 +2668,10 @@ app.post("/api/admin/orders/:orderCode/payment/confirm", adminRateLimit, require
       confirmedAt: new Date().toISOString(),
       confirmedBy: String(req.adminUser?.id || "admin").slice(0, 36),
       rejectedAt: null,
+      rejectedBy: null,
       note: String(req.body?.note || "").slice(0, 200) || null
     };
-    await writePaymentState(order.order_code, next);
-    await supabaseOrdersRequest(
-      `orders?order_code=eq.${encodeURIComponent(order.order_code)}`,
-      "PATCH",
-      { status: "تم تأكيد الدفع ✅", updated_at: new Date().toISOString() }
-    ).catch(() => null);
+    await writePaymentState(order.order_code, next, { status: "تم تأكيد الدفع ✅" });
     console.log("[payment] confirmed", JSON.stringify({ order: order.order_code, amount: next.amount }));
     return res.json({ success: true, payment: { status: next.status, confirmedAt: next.confirmedAt, amount: next.amount } });
   } catch (error) {
@@ -2614,16 +2686,16 @@ app.post("/api/admin/orders/:orderCode/payment/reject", adminRateLimit, requireA
     const rows = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
     const order = Array.isArray(rows) ? rows[0] : null;
     if (!order) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
-    const state = await readPaymentState(order.order_code);
-    if (state.status !== "proof_uploaded") {
-      return res.status(409).json({ success: false, error: "مفيش إثبات مستني مراجعة." });
+    const state = parsePaymentState(order.payment_method);
+    if (!["pending_review", "proof_uploaded"].includes(state.status)) {
+      return res.status(409).json({ success: false, error: "مفيش تحويل مستني مراجعة." });
     }
     const next = {
       ...state,
       status: "rejected",
       rejectedAt: new Date().toISOString(),
       rejectedBy: String(req.adminUser?.id || "admin").slice(0, 36),
-      note: String(req.body?.note || "").slice(0, 200) || "الإثبات مش واضح أو المبلغ مش مطابق."
+      note: String(req.body?.note || "").slice(0, 200) || "المبلغ مش مطابق للمطلوب."
     };
     await writePaymentState(order.order_code, next);
     console.log("[payment] rejected", JSON.stringify({ order: order.order_code }));
@@ -2649,7 +2721,7 @@ app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (r
     const current = Array.isArray(existing) ? existing[0] : null;
     if (!current) return res.status(404).json({ success: false, error: "الطلب غير موجود." });
     if (RUNNING.includes(status) && !isCreativeOrder(current)) {
-      const payment = await readPaymentState(current.order_code);
+      const payment = parsePaymentState(current.payment_method);
       if (payment.status !== "confirmed") {
         return res.status(409).json({
           success: false,

@@ -37,12 +37,12 @@ test("تأكيد الدفع بيتحفظ على السيرفر مش في الم�
     body: { paymentMethod: "Binance Pay", confirmPayment: true }
   });
   assert.equal(res.status, 200, res.text);
-  assert.equal(res.json.order.status, "في انتظار تأكيد التحويل عبر الواتساب 📞");
+  assert.equal(res.json.order.status, "في انتظار تأكيد التحويل 📞");
   assert.equal(res.json.order.payment, "Binance Pay");
 
   const mine = await app.api("/api/my/orders", { token: user.token });
   const stored = mine.json.orders.find((o) => String(o.id) === String(order.id));
-  assert.equal(stored.status, "في انتظار تأكيد التحويل عبر الواتساب 📞", "الحالة محفوظة على السيرفر");
+  assert.equal(stored.status, "في انتظار تأكيد التحويل 📞", "الحالة محفوظة على السيرفر");
 });
 
 test("تأكيد الدفع من غير طريقة دفع: 400", async () => {
@@ -119,7 +119,7 @@ test("تأكيد الدفع مرتين: مفيش تكرار ولا ضرر", asyn
     body: { confirmPayment: true }
   });
   assert.equal(second.status, 200);
-  assert.equal(second.json.order.status, "في انتظار تأكيد التحويل عبر الواتساب 📞");
+  assert.equal(second.json.order.status, "في انتظار تأكيد التحويل 📞");
 });
 
 test("بريد بصيغة غلط: رسالة واضحة مش (أدخل البريد وكلمة المرور)", async () => {

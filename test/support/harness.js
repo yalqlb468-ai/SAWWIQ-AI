@@ -20,6 +20,7 @@ export async function bootApp({ meta = false, mail: withMail = true, metaOptions
   // كل اختبار بيكتب في مجلد بيانات مؤقت — عشان مايلوثش payment-settings.json في الريبو
   const dataDir = await mkdtemp(path.join(tmpdir(), "sawwiq-data-"));
   process.env.SAWWIQ_DATA_DIR = dataDir;
+  process.env.SAWWIQ_DELIVERABLES_DIR = path.join(dataDir, "deliverables");
 
   process.env.SUPABASE_URL = supabase.url;
   process.env.SUPABASE_SECRET_KEY = "test-secret-key";
