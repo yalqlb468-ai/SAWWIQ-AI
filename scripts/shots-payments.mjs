@@ -113,9 +113,22 @@ try {
   console.log("payments page text:", publicText.slice(0, 600));
   const btnText = await page.$eval("#paymentsPrimaryAction", (el) => el.innerText.trim());
   const supportShown = await page.$eval("#paymentsSupportLink", (el) => getComputedStyle(el).display !== "none").catch(() => false);
-  const supportHref = await page.$eval("#paymentsSupportLink a", (el) => el.href).catch(() => "(none)");
-  console.log("primary button:", btnText, "| support link:", supportShown, "| href:", supportHref);
+  const iconInfo = await page.evaluate(() => {
+    const icon = document.getElementById("supportWhatsappIcon");
+    const body = document.body.innerText;
+    return {
+      visible: icon ? getComputedStyle(icon).display !== "none" : false,
+      href: icon ? icon.getAttribute("href") : "(none)",
+      numberInText: /201114858309|01114858309/.test(body),
+      iconText: icon ? icon.innerText.trim() : "",
+      hasSvg: icon ? Boolean(icon.querySelector("svg")) : false
+    };
+  });
+  console.log("icon:", JSON.stringify(iconInfo), "| button:", btnText, "| oldSupportLink:", supportShown);
   await page.screenshot({ path: `${OUT}/04-صفحة-الدفع-العامة.png`, fullPage: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await new Promise((r) => setTimeout(r, 600));
+  await page.screenshot({ path: `${OUT}/05-ايقونة-الدعم.png` });
 } finally {
   await browser.close();
   await app.close();

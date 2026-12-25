@@ -4,6 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { bootApp } from "./support/harness.js";
 
 const app = await bootApp({ meta: false, mail: false });
@@ -349,4 +350,12 @@ test("قايمة الوسائل النهائية: فودافون مش موجود
   assert.equal(view.status, 200, view.text);
   assert.deepEqual(view.json.methods, [], "مفيش أرقام محافظ للعميل");
   assert.deepEqual(view.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"], "البنك والبطاقة معلنة قريبًا بس");
+});
+
+test("أيقونة الدعم: مفيش رقم مكتوب في الواجهة، واللينك بيتبني من الإعدادات", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes("201114858309"), "رقم الدعم مش مكتوب في الواجهة");
+  assert.ok(!/wa\.me\/\d+/.test(html), "مفيش لينك واتساب ثابت في الواجهة");
+  assert.ok(html.includes('id="supportWhatsappIcon"'), "فيه أيقونة دعم في الصفحة");
+  assert.ok(html.includes("applySupportWhatsapp"), "الأيقونة بتتظبط من إعدادات الإدارة");
 });
