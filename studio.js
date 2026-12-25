@@ -115,7 +115,10 @@ function templateConfig(overrides) {
       note: overrides.note || ""
     },
     scenes: overrides.scenes,
-    audio: { files: [], delays_ms: [] }
+    audio: {
+      files: overrides.audioFiles || [],
+      delays_ms: overrides.audioDelays || []
+    }
   };
 }
 
@@ -147,6 +150,17 @@ export async function startRender(input, hooks = {}) {
     }));
   }
 
+  // صوت: نغمة قصيرة من ملفات الماكينة نفسها عند بداية كل مشهد.
+  // (الملفات ستة ثابتة — مفيش تعليق صوتي؛ دي موسيقى/مؤثرات)
+  const stingers = ["audio/s1.wav", "audio/s2.wav", "audio/s3.wav", "audio/s4.wav", "audio/s5.wav", "audio/s6.wav"];
+  const audioFiles = scenes.map((_, index) => stingers[index % stingers.length]);
+  const audioDelays = [];
+  let clock = 0;
+  scenes.forEach((scene) => {
+    audioDelays.push(Math.max(0, Math.round(clock * 1000)));
+    clock += (Number(scene.dur) || 2.2) - 0.6;
+  });
+
   const config = templateConfig({
     slug,
     brandName: input.brandName,
@@ -156,7 +170,9 @@ export async function startRender(input, hooks = {}) {
     note: input.note,
     colors: input.colors,
     logoIcon: input.logoIcon,
-    scenes
+    scenes,
+    audioFiles: input.mute ? [] : audioFiles,
+    audioDelays: input.mute ? [] : audioDelays
   });
 
   const job = {

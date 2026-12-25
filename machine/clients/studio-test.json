@@ -83,7 +83,15 @@
     }
   ],
   "audio": {
-    "files": [],
-    "delays_ms": []
+    "files": [
+      "audio/s1.wav",
+      "audio/s2.wav",
+      "audio/s3.wav"
+    ],
+    "delays_ms": [
+      0,
+      1600,
+      3400
+    ]
   }
 }
