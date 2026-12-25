@@ -1657,13 +1657,7 @@ onclick="goToOrderPayment()"
 </div>
 <div class="card" style="margin-bottom:20px">
 <h3>🧭 رحلتك مع سَوِّق</h3>
-<div class="journey">
-<div class="journey-step" onclick="connectMetaPlaceholder()"><b>1</b>ربط حساب Meta</div>
-<div class="journey-step" onclick="navigate('analysis')"><b>2</b>تحليل النشاط</div>
-<div class="journey-step" onclick="navigate('packages')"><b>3</b>اختيار الباقة</div>
-<div class="journey-step" onclick="navigate('payments')"><b>4</b>الدفع</div>
-<div class="journey-step" onclick="navigate('campaign')"><b>5</b>تجهيز الحملة ومتابعتها</div>
-</div>
+<div class="journey" id="journeySteps"></div>
 </div>
 <div class="dashboard-top">
 
@@ -3864,15 +3858,17 @@ document.getElementById(
 ).textContent =
 orders.length;
 
+// من غير طلبات مفيش أرقام مالية تتعرض — عشان العميل الجديد ما يتلخبطش
+const hasOrders = orders.length > 0;
 document.getElementById(
 "statBudget"
 ).textContent =
-"$" + budget.toFixed(2);
+hasOrders ? "$" + budget.toFixed(2) : "—";
 
 document.getElementById(
 "statFees"
 ).textContent =
-"$" + fees.toFixed(2);
+hasOrders ? "$" + fees.toFixed(2) : "—";
 
 renderCreativeOrders();
 loadMyFiles();
@@ -5138,6 +5134,30 @@ openAdmin();
 // السيرفر بيرجّع {enabled, configured} بس، مفيش أي مفاتيح ولا إعدادات.
 let META_ENABLED = false;
 let metaHealthChecked = false;
+// هل فيه وسيلة تحويل معتمدة برقم استلام؟ (بيحدد خطوة الدفع في الرحلة)
+let paymentReady = false;
+
+// رحلة العميل بتتبني حسب اللي متاح فعلًا: خطوة Meta بتظهر بس لما الميزة مفتوحة،
+// وخطوة الدفع بتتوضح إنها مستنية التفعيل لو مفيش وسيلة مضبوطة.
+function renderJourney(){
+const box = document.getElementById("journeySteps");
+if(!box) return;
+const steps = [];
+if(META_ENABLED) steps.push({ label: "ربط حساب Meta", action: "connectMetaPlaceholder()" });
+steps.push({ label: "تحليل النشاط", action: "navigate('analysis')" });
+steps.push({ label: "اختيار الباقة", action: "navigate('packages')" });
+steps.push({
+label: paymentReady ? "الدفع" : "الدفع — هيتفتح قريبًا",
+action: paymentReady ? "navigate('payments')" : "",
+muted: !paymentReady
+});
+steps.push({ label: "تجهيز الحملة ومتابعتها", action: "navigate('campaign')" });
+box.innerHTML = steps.map(function(step, index){
+const onclick = step.action ? ' onclick="' + step.action + '"' : '';
+const style = step.muted ? ' style="opacity:.55;cursor:default"' : "";
+return '<div class="journey-step"' + onclick + style + '><b>' + (index + 1) + '</b>' + escapeHTML(step.label) + '</div>';
+}).join("");
+}
 
 async function loadMetaHealth(){
 try{
@@ -5153,6 +5173,7 @@ return META_ENABLED;
 }
 
 function applyMetaAvailability(){
+renderJourney();
 var card=document.getElementById("metaCard");
 if(card) card.style.display = META_ENABLED ? "block" : "none";
 if(META_ENABLED)return;
@@ -5749,6 +5770,8 @@ if(note){ note.style.display = "block"; note.textContent = error.message || "ت�
 
 // أيقونة دعم واتساب: أيقونة بس من غير أي رقم مكتوب، وبتظهر فقط لو الرقم مضبوط في الإعدادات
 function applySupportWhatsapp(support, methodsCount){
+paymentReady = Number(methodsCount || 0) > 0;
+renderJourney();
 const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
 const icon = document.getElementById("supportWhatsappIcon");
 const box = document.getElementById("paymentsSupportLink");
@@ -6001,6 +6024,8 @@ floatingSupport.style.display = "none";
 updateAuthUI();
 
 updateCampaignCost();
+
+renderJourney();
 
 renderDashboard();
 

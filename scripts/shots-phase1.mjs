@@ -92,7 +92,13 @@ try {
   await page.evaluate(() => navigate("dashboard"));
   await new Promise((r) => setTimeout(r, 1500));
   const dashMeta = await page.$eval("#metaCard", (el) => getComputedStyle(el).display).catch(() => "missing");
-  console.log("dashboard metaCard:", dashMeta);
+  const journey = await page.$eval("#journeySteps", (el) => el.innerText.replace(/\s+/g, " ").trim());
+  const stats = await page.evaluate(() => ({
+    budget: document.getElementById("statBudget")?.innerText || "",
+    fees: document.getElementById("statFees")?.innerText || "",
+    orders: document.getElementById("statOrders")?.innerText || ""
+  }));
+  console.log("dashboard metaCard:", dashMeta, "| journey:", journey, "| stats:", JSON.stringify(stats));
   await page.screenshot({ path: `${OUT}/02-dashboard-no-meta.png`, fullPage: true });
 } finally {
   await browser.close();
