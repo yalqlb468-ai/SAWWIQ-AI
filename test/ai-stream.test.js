@@ -62,11 +62,19 @@ test.after(async () => {
   await new Promise((resolve) => provider.close(resolve));
 });
 
-const ask = (body, origin = ORIGIN) =>
-  app.api("/api/ai", { method: "POST", body, origin });
+// المساعد للمسجلين بس — بنسجل عميل مرة واحدة ونستخدم توكنه
+let sessionToken = null;
+async function session() {
+  if (sessionToken) return sessionToken;
+  const reg = await app.register(`ai${Date.now()}@example.com`, "CustPass12345!");
+  assert.equal(reg.status, 201, reg.text);
+  sessionToken = reg.json.token;
+  return sessionToken;
+}
 
-const askStream = (body, origin = ORIGIN) =>
-  app.api("/api/ai/stream", { method: "POST", body, origin });
+const ask = async (body, origin = ORIGIN) => app.api("/api/ai", { method: "POST", body, origin, token: await session() });
+
+const askStream = async (body, origin = ORIGIN) => app.api("/api/ai/stream", { method: "POST", body, origin, token: await session() });
 
 test("الرد العادي: 200 ونص الرد", async () => {
   const res = await ask({ message: "أفكار إعلانية لمتجر ملابس" });
@@ -134,9 +142,25 @@ test("فشل المزوّد في التدفق: رسالة خطأ نظيفة بد
   const res = await app.api("/api/ai/stream", {
     method: "POST",
     origin: ORIGIN,
+    token: await session(),
     body: { message: "FAIL_PROVIDER اختبار فشل المزوّد" }
   });
   assert.equal(res.status, 200);
   assert.ok(res.text.includes("error"), res.text.slice(0, 200));
   assert.ok(!res.text.includes("provider_down"), "مفيش تفاصيل داخلية للمزوّد");
+});
+
+test("زائر غير مسجل: المساعد مقفول 401 — مش بيستهلك Groq", async () => {
+  const before = seen.length;
+  const plain = await app.api("/api/ai", { method: "POST", origin: ORIGIN, body: { message: "أفكار إعلانية" } });
+  assert.equal(plain.status, 401, plain.text);
+  const stream = await app.api("/api/ai/stream", { method: "POST", origin: ORIGIN, body: { message: "أفكار إعلانية" } });
+  assert.equal(stream.status, 401, stream.text);
+  assert.equal(seen.length, before, "مفيش أي طلب وصل لمزوّد الذكاء الاصطناعي");
+});
+
+test("عميل مسجل: المساعد شغال عادي (200)", async () => {
+  const res = await ask({ message: "أفكار إعلانية لمتجر ملابس" });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.json.success, true);
 });

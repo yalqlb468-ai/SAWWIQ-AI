@@ -4610,6 +4610,13 @@ input.value.trim();
 
 if(!question)return;
 
+// المساعد للعملاء المسجلين بس — الزائر يتفرج على الأسعار والخدمات
+if(!authToken){
+addAIMessage("المساعد متاح بعد تسجيل الدخول. تقدر تتصفح الأسعار والخدمات من غير حساب.", "assistant");
+openAuthModal();
+return;
+}
+
 addAIMessage(
 question,
 "user"
@@ -4702,7 +4709,7 @@ await fetch(
 API_BASE + "/api/ai/stream",
 {
 method:"POST",
-headers:{"Content-Type":"application/json"},
+headers:{"Content-Type":"application/json","Authorization":"Bearer " + authToken},
 body:JSON.stringify({message:question})
 }
 );
@@ -4789,7 +4796,7 @@ await fetch(
 API_BASE + "/api/ai",
 {
 method:"POST",
-headers:{"Content-Type":"application/json"},
+headers:{"Content-Type":"application/json","Authorization":"Bearer " + authToken},
 body:JSON.stringify({message:question})
 }
 );
@@ -5021,7 +5028,8 @@ API_BASE + "/api/ai",
 method:"POST",
 
 headers:{
-"Content-Type":"application/json"
+"Content-Type":"application/json",
+"Authorization":"Bearer " + authToken
 },
 
 body:JSON.stringify({

@@ -2796,7 +2796,8 @@ function buildAiMessages(message) {
   ];
 }
 
-app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
+// المساعد للعملاء المسجلين بس — الزائر يتصفح ويشوف الأسعار من غير استهلاك Groq
+app.post("/api/ai", aiRateLimit, aiCostGuard, requireAuth, async (req, res) => {
   try {
     const message = req.body?.message;
 
@@ -2872,7 +2873,7 @@ app.post("/api/ai", aiRateLimit, aiCostGuard, async (req, res) => {
    بدل ما يستنى الرد كامل. نفس التحقق ونفس الحدود ونفس البرومبت.
 ========================= */
 
-app.post("/api/ai/stream", aiRateLimit, aiCostGuard, async (req, res) => {
+app.post("/api/ai/stream", aiRateLimit, aiCostGuard, requireAuth, async (req, res) => {
   const message = req.body?.message;
 
   if (!message || typeof message !== "string" || !message.trim()) {

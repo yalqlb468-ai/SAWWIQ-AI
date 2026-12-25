@@ -273,15 +273,21 @@ test("المساعد الذكي: طلب من غير أصل مسموح → 403", 
   assert.equal(res.status, 403);
 });
 
-test("المساعد الذكي: أصل مسموح → بيمر من الحماية (ويرجّع خطأ الإعداد مش 403)", async () => {
+test("المساعد الذكي: أصل مسموح + مسجل → بيمر من الحماية (ويرجّع خطأ الإعداد مش 403)", async () => {
   const res = await app.api("/api/ai", {
     method: "POST",
     origin: ALLOWED_ORIGIN,
+    token: state.userA.token,
     body: { message: "اختبار" }
   });
   // مفيش مفتاح Groq في بيئة الاختبار: لازم يوصل لخطوة التنفيذ ويرجّع 500 مش 403
   assert.equal(res.status, 500);
   assert.notEqual(res.status, 403);
+});
+
+test("المساعد الذكي: زائر غير مسجل → 401", async () => {
+  const res = await app.api("/api/ai", { method: "POST", origin: ALLOWED_ORIGIN, body: { message: "اختبار" } });
+  assert.equal(res.status, 401, res.text);
 });
 
 test("المساعد الذكي: حد المعدل بيمنع الاستهلاك المتكرر (429)", async () => {
@@ -290,6 +296,7 @@ test("المساعد الذكي: حد المعدل بيمنع الاستهلاك
     last = await app.api("/api/ai", {
       method: "POST",
       origin: ALLOWED_ORIGIN,
+      token: state.userA.token,
       body: { message: `طلب ${i}` }
     });
   }
