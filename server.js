@@ -374,6 +374,8 @@ const SESSION_TTL_DAYS = Math.min(
 );
 const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// رقم الهاتف: أرقام بس، من 8 لـ15 رقم، وبيسمح بعلامة + في الأول ومسافات/شرطات
+const PHONE_RE = /^\+?[0-9][0-9\s-]{6,18}[0-9]$/;
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");
@@ -804,13 +806,16 @@ app.post("/api/auth/register", authRateLimit, async (req, res) => {
     if (
       !name || name.length > 100 ||
       !EMAIL_RE.test(email) || email.length > 180 ||
-      !phone || phone.length > 40 ||
+      !phone || phone.length > 40 || !PHONE_RE.test(phone) ||
       !country || country.length > 60 ||
       password.length < 8 || password.length > 200
     ) {
       return res.status(400).json({
         success: false,
-        error: "راجع البيانات: كل الحقول مطلوبة، وكلمة المرور 8 أحرف على الأقل."
+        code: !PHONE_RE.test(phone) ? "invalid_phone" : "invalid_input",
+        error: !PHONE_RE.test(phone)
+          ? "رقم الهاتف غير صحيح — اكتبه أرقام بس مع كود الدولة (مثال: +201234567890)."
+          : "راجع البيانات: كل الحقول مطلوبة، وكلمة المرور 8 أحرف على الأقل."
       });
     }
 

@@ -393,3 +393,24 @@ test("حالة الدفع في قاعدة البيانات: بعد مسح كل �
   assert.equal(row.paymentStatus, "confirmed", "الحالة لسه في قاعدة البيانات");
   assert.equal(row.status, "جاري التنفيذ 🚀");
 });
+
+test("رقم الهاتف بيتحقق منه وقت التسجيل", async () => {
+  const bad = await app.api("/api/auth/register", {
+    method: "POST",
+    body: { name: "عميل", email: `phone${Date.now()}@example.com`, phone: "abc", country: "ليبيا", password: "CustPass12345!" }
+  });
+  assert.equal(bad.status, 400, bad.text);
+  assert.equal(bad.json.code, "invalid_phone");
+
+  const short = await app.api("/api/auth/register", {
+    method: "POST",
+    body: { name: "عميل", email: `phone2${Date.now()}@example.com`, phone: "123", country: "ليبيا", password: "CustPass12345!" }
+  });
+  assert.equal(short.status, 400, short.text);
+
+  const good = await app.api("/api/auth/register", {
+    method: "POST",
+    body: { name: "عميل", email: `phone3${Date.now()}@example.com`, phone: "+201234567890", country: "ليبيا", password: "CustPass12345!" }
+  });
+  assert.equal(good.status, 201, good.text);
+});

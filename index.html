@@ -1647,7 +1647,7 @@ onclick="goToOrderPayment()"
 
 </div>
 
-<div class="card meta-card" style="margin-bottom:20px">
+<div class="card meta-card" id="metaCard" style="display:none;margin-bottom:20px">
 <h3>🔗 ربط حسابي بسَوِّق</h3>
 <span class="meta-status" id="metaStatus">غير مربوط</span>
 <p>اربط حسابك الإعلاني على Meta ليساعدك سَوِّق في تجهيز الحملات. يتم الربط عبر تسجيل الدخول الرسمي من Meta، ولن نطلب منك كلمة مرور Facebook أبدًا.</p>
@@ -1811,6 +1811,7 @@ onclick="logout()"
 <div class="section-title">
 <h2>🎨 الخدمات الإبداعية</h2>
 <p>فيديوهات إعلانية، تصاميم سوشيال، ولوجو وهوية بصرية — بأسعار ثابتة، ومنفصلة تمامًا عن الحملات الإعلانية.</p>
+<p style="font-size:13px;color:#64748b">الفيديو بيتجهز عندنا وبيتسلم لك على حسابك في الموقع لما يخلص. لو حصل تأخير في التجهيز، بنبعتلك النسخة مباشرة ونحدّث الطلب.</p>
 </div>
 
 <div class="creative-grid" id="creativeGrid"></div>
@@ -2676,6 +2677,11 @@ if(authMode === "register"){
 
 if(!name || !phone || !country){
 setAuthError("الرجاء تعبئة جميع البيانات المطلوبة.");
+return;
+}
+
+if(!/^\+?[0-9][0-9\s-]{6,18}[0-9]$/.test(phone)){
+setAuthError("رقم الهاتف غير صحيح — اكتبه أرقام بس مع كود الدولة (مثال: +201234567890).");
 return;
 }
 
@@ -5147,6 +5153,8 @@ return META_ENABLED;
 }
 
 function applyMetaAvailability(){
+var card=document.getElementById("metaCard");
+if(card) card.style.display = META_ENABLED ? "block" : "none";
 if(META_ENABLED)return;
 var status=document.getElementById("metaStatus");
 if(status){
@@ -5594,6 +5602,7 @@ return `
     <div style="font-size:11.5px;color:#64748b">${formatBytes(file.size)}</div>
   </div>
   <a class="btn btn-success" style="padding:8px 12px;font-size:12.5px;text-decoration:none;white-space:nowrap" href="${API_BASE}${file.downloadUrl}" download>تحميل</a>
+<div style="font-size:11.5px;color:#64748b;margin-top:4px">الرابط صالح 10 دقائق — لو انتهى، حدّث الصفحة.</div>
 </div>${preview}`;
 }
 
@@ -5610,7 +5619,8 @@ return '<div class="rev-box"><div class="rev-state ok">✏️ التعديل ا�
 }
 if(!revision.available) return "";
 return '<div class="rev-box">' +
-'<button class="btn" onclick="toggleRevisionForm(\'' + orderId + '\')">✏️ اطلب تعديل واحد</button>' +
+'<button class="btn" onclick="toggleRevisionForm(\'' + orderId + '\')">✏️ اطلب تعديلك الواحد</button>' +
+'<div style="font-size:12px;color:#64748b;margin-top:4px">عندك تعديل واحد بس لكل طلب — استخدمه في أهم حاجة.</div>' +
 '<div id="revForm-' + orderId + '" style="display:none;margin-top:10px">' +
 '<textarea id="revNotes-' + orderId + '" rows="3" maxlength="600" placeholder="اكتب اللي عايز يتعدل: العنوان، الترتيب، النص، الألوان..." style="width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1;font-family:inherit;font-size:14px"></textarea>' +
 '<button class="btn btn-primary" style="margin-top:8px" onclick="requestRevision(\'' + orderId + '\')">إرسال طلب التعديل</button>' +
@@ -5684,11 +5694,12 @@ const statusText = data.status === "confirmed"
 : data.status === "rejected"
 ? '<div style="color:#b91c1c;font-weight:700">❌ التحويل اترفض: ' + escapeHTML(data.note || "") + ' — تقدر تكتب المرجع تاني</div>'
 : '<div style="color:#475569">مفيش تحويل متسجل لسه.</div>';
-const upload = data.status === "confirmed" ? "" :
+const hasWallet = (data.methods || []).length > 0;
+const upload = (data.status === "confirmed" || !hasWallet) ? "" :
 '<div style="margin-top:10px">' +
 '<input type="text" id="payReference" maxlength="120" placeholder="مرجع التحويل (رقم العملية أو اسم المُحوِّل)" style="width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1">' +
 '<button class="btn btn-primary" style="margin-top:8px" onclick="submitTransfer()">تم التحويل</button>' +
-'<div style="font-size:12px;color:#64748b;margin-top:6px">المرجع مش تأكيد دفع — الإدارة بتتحقق من وصول المبلغ بنفسها وبعدها بتأكد.</div>' +
+'<div style="font-size:12px;color:#64748b;margin-top:6px">المرجع مش تأكيد دفع — هنراجع التحويل في أقرب وقت ونتواصل معاك.</div>' +
 '</div>';
 body.innerHTML =
 '<div>مبلغ عمولة سَوِّق المستحق: <b>$' + Number(data.amount || 0).toFixed(2) + '</b> <span style="font-size:12px;color:#64748b">(ميزانية الإعلان بتتدفع لميتا من حسابك — مش من هنا)</span></div>' +
@@ -5732,12 +5743,27 @@ if(note){ note.style.display = "block"; note.textContent = error.message || "ت�
 }
 
 // أيقونة دعم واتساب: أيقونة بس من غير أي رقم مكتوب، وبتظهر فقط لو الرقم مضبوط في الإعدادات
-function applySupportWhatsapp(support){
+function applySupportWhatsapp(support, methodsCount){
 const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
 const icon = document.getElementById("supportWhatsappIcon");
 const box = document.getElementById("paymentsSupportLink");
 const button = document.getElementById("paymentsPrimaryAction");
-if(button) button.textContent = authToken ? "إكمال الطلب والدفع" : "تسجيل الدخول لإكمال الطلب";
+const hasWallet = Number(methodsCount || 0) > 0;
+if(button){
+if(!hasWallet){
+button.textContent = "الدفع هيتفتح قريبًا";
+button.disabled = true;
+button.setAttribute("aria-disabled", "true");
+button.style.opacity = "0.6";
+button.style.cursor = "not-allowed";
+}else{
+button.textContent = authToken ? "إكمال الطلب والدفع" : "تسجيل الدخول لإكمال الطلب";
+button.disabled = false;
+button.removeAttribute("aria-disabled");
+button.style.opacity = "";
+button.style.cursor = "";
+}
+}
 if(box){ box.style.display = "none"; box.innerHTML = ""; }
 if(!icon) return;
 if(!number){
@@ -5768,7 +5794,7 @@ try{
 const response = await fetch(API_BASE + "/api/payment-methods", { headers: { "Authorization": "Bearer " + authToken } });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تحميل الوسائل.");
-applySupportWhatsapp(data.support);
+applySupportWhatsapp(data.support, (data.methods || []).length);
 const soonLine = (data.soon || []).length
 ? '<div style="font-size:12.5px;color:#64748b;margin-top:8px">متاح قريبًا (مش قابل للاختيار دلوقتي): ' + data.soon.map(function(x){ return escapeHTML(x.label); }).join(" · ") + '</div>'
 : "";
