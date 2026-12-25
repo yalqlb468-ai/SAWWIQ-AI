@@ -6,12 +6,133 @@
  * مخصص — الاتنين محتاجين موافقة. الوحدة دي مكتوبة بمشغّل (driver) منفصل
  * عشان يتغير لـSupabase Storage بعدين من غير ما نلمس المسارات أو الواجهة.
  */
-import { mkdir, writeFile, readFile, stat, unlink } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir, stat, unlink } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import path from "node:path";
 
 const ROOT = process.env.SAWWIQ_DELIVERABLES_DIR || path.join(process.cwd(), "deliverables");
+
+/* =========================
+   مشغّل التخزين (Storage driver)
+   local    → قرص السيرفر (الافتراضي، وبيفضل شغال زي ما هو)
+   supabase → bucket خاص على Supabase Storage (دائم، مش بيضيع مع النشر)
+   الاتنين بنفس الواجهة: put / get / remove / list
+========================= */
+const DRIVER = String(process.env.SAWWIQ_DELIVERABLES_DRIVER || "local").toLowerCase();
+const SB_URL = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
+const SB_KEY = String(process.env.SUPABASE_DATA_KEY || process.env.SUPABASE_SERVICE_KEY || "");
+const SB_BUCKET = String(process.env.SAWWIQ_DELIVERABLES_BUCKET || "deliverables");
+
+function supabaseReady() {
+  return Boolean(SB_URL && SB_KEY);
+}
+
+function sbHeaders(extra = {}) {
+  return {
+    apikey: SB_KEY,
+    Authorization: `Bearer ${SB_KEY}`,
+    ...extra
+  };
+}
+
+const supabaseStore = {
+  async put(key, buffer, contentType = "application/octet-stream") {
+    const response = await fetch(`${SB_URL}/storage/v1/object/${SB_BUCKET}/${key}`, {
+      method: "POST",
+      headers: sbHeaders({ "Content-Type": contentType, "x-upsert": "true" }),
+      body: buffer
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      const error = new Error("storage_put_failed");
+      error.detail = detail.slice(0, 200);
+      throw error;
+    }
+    return true;
+  },
+  async get(key) {
+    const response = await fetch(`${SB_URL}/storage/v1/object/${SB_BUCKET}/${key}`, {
+      headers: sbHeaders()
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error("storage_get_failed");
+    return Buffer.from(await response.arrayBuffer());
+  },
+  async remove(key) {
+    const response = await fetch(`${SB_URL}/storage/v1/object/${SB_BUCKET}/${key}`, {
+      method: "DELETE",
+      headers: sbHeaders()
+    });
+    return response.ok;
+  },
+  async list(prefix) {
+    const response = await fetch(`${SB_URL}/storage/v1/object/list/${SB_BUCKET}`, {
+      method: "POST",
+      headers: sbHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ prefix, limit: 1000, offset: 0, sortBy: { column: "name", order: "asc" } })
+    });
+    if (!response.ok) throw new Error("storage_list_failed");
+    const rows = await response.json();
+    return Array.isArray(rows) ? rows.map((row) => String(row.name || "")).filter(Boolean) : [];
+  }
+};
+
+const localStore = {
+  async put(key, buffer) {
+    const target = path.join(ROOT, key);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, buffer);
+    return true;
+  },
+  async get(key) {
+    try {
+      return await readFile(path.join(ROOT, key));
+    } catch {
+      // توافق خلفي: ملفات اتحفظت قبل ما المسار يبقى orders/<code>/...
+      const legacy = String(key).replace(/^orders\//, "");
+      try {
+        return await readFile(path.join(ROOT, legacy));
+      } catch {
+        return null;
+      }
+    }
+  },
+  async remove(key) {
+    try {
+      await unlink(path.join(ROOT, key));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  async list(prefix) {
+    try {
+      const entries = await readdir(path.join(ROOT, prefix));
+      return entries;
+    } catch {
+      return [];
+    }
+  }
+};
+
+const store = DRIVER === "supabase" ? supabaseStore : localStore;
+export const storageDriver = DRIVER;
+export function storageReady() {
+  return DRIVER !== "supabase" || supabaseReady();
+}
+
+// المسار الموحد في المخزن: orders/<رقم الطلب>/<اسم الملف>
+function metaKey(code) {
+  return `orders/${safeCode(code)}/meta.json`;
+}
+function revisionKey(code) {
+  return `orders/${safeCode(code)}/revision.json`;
+}
+function objectKey(code, storedName) {
+  return `orders/${safeCode(code)}/${storedName}`;
+}
 
 const ALLOWED_TYPES = new Map([
   ["video/mp4", ".mp4"],
@@ -41,8 +162,9 @@ function metaPath(code) {
 
 async function readMeta(code) {
   try {
-    const raw = await readFile(metaPath(code), "utf8");
-    const parsed = JSON.parse(raw);
+    const raw = await store.get(metaKey(code));
+    if (!raw) return [];
+    const parsed = JSON.parse(Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -50,8 +172,7 @@ async function readMeta(code) {
 }
 
 async function writeMeta(code, entries) {
-  await mkdir(orderDir(code), { recursive: true });
-  await writeFile(metaPath(code), JSON.stringify(entries, null, 2), "utf8");
+  await store.put(metaKey(code), Buffer.from(JSON.stringify(entries, null, 2), "utf8"), "application/json");
 }
 
 export function cleanFileName(name, mime) {
@@ -99,8 +220,7 @@ export async function saveDeliverable(code, { name, mime, buffer }) {
   const fileName = cleanFileName(name, type);
   const storedName = `${id}${path.extname(fileName) || ALLOWED_TYPES.get(type)}`;
 
-  await mkdir(orderDir(code), { recursive: true });
-  await writeFile(path.join(orderDir(code), storedName), buffer);
+  await store.put(objectKey(code, storedName), buffer, type);
 
   const entry = {
     id,
@@ -122,12 +242,25 @@ export async function openDeliverable(code, id) {
   const entries = await readMeta(code);
   const entry = entries.find((item) => item.id === String(id));
   if (!entry) return null;
-  const filePath = path.join(orderDir(code), entry.storedName);
+  if (DRIVER === "supabase") {
+    const buffer = await store.get(objectKey(code, entry.storedName));
+    if (!buffer) return null;
+    return { entry, buffer, filePath: null, stream: () => Readable.from(buffer) };
+  }
+  // المسار الجديد orders/<code>/<file>، ولو مش موجود نجرّب المسار القديم
+  let filePath = path.join(ROOT, objectKey(code, entry.storedName));
   try {
     const info = await stat(filePath);
     if (!info.isFile()) return null;
   } catch {
-    return null;
+    const legacy = path.join(orderDir(code), entry.storedName);
+    try {
+      const info = await stat(legacy);
+      if (!info.isFile()) return null;
+      filePath = legacy;
+    } catch {
+      return null;
+    }
   }
   return { entry, filePath, stream: () => createReadStream(filePath) };
 }
@@ -137,7 +270,7 @@ export async function deleteDeliverable(code, id) {
   const entry = entries.find((item) => item.id === String(id));
   if (!entry) return false;
   try {
-    await unlink(path.join(orderDir(code), entry.storedName));
+    await store.remove(objectKey(code, entry.storedName));
   } catch {}
   await writeMeta(code, entries.filter((item) => item.id !== entry.id));
   return true;
@@ -153,8 +286,9 @@ function revisionPath(code) {
 
 export async function readRevision(code) {
   try {
-    const raw = await readFile(revisionPath(code), "utf8");
-    const parsed = JSON.parse(raw);
+    const raw = await store.get(revisionKey(code));
+    if (!raw) return null;
+    const parsed = JSON.parse(Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
@@ -162,7 +296,16 @@ export async function readRevision(code) {
 }
 
 export async function writeRevision(code, data) {
-  await mkdir(orderDir(code), { recursive: true });
-  await writeFile(revisionPath(code), JSON.stringify(data, null, 2), "utf8");
+  await store.put(revisionKey(code), Buffer.from(JSON.stringify(data, null, 2), "utf8"), "application/json");
   return data;
+}
+
+/* واجهة عامة للتخزين — بيستخدمها أي إعداد محتاج يفضل بعد النشر (زي أسعار الخدمات) */
+export async function storageGet(key) {
+  const raw = await store.get(String(key));
+  return raw ? Buffer.from(raw) : null;
+}
+
+export async function storagePut(key, buffer, contentType = "application/json") {
+  return store.put(String(key), Buffer.from(buffer), contentType);
 }

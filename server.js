@@ -7,7 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
-import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes, readRevision, writeRevision } from "./deliverables.js";
+import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes, readRevision, writeRevision, storageGet, storagePut, storageDriver } from "./deliverables.js";
 import { machineStatus, startRender, getJob, listJobs, readJobOutput } from "./studio.js";
 
 const app = express();
@@ -1484,7 +1484,21 @@ app.delete("/api/admin/orders/:orderCode/deliverables/:fileId", adminRateLimit, 
  */
 const CATALOG_FILE = path.join(process.env.SAWWIQ_DATA_DIR || process.cwd(), "catalog-overrides.json");
 
+// الأسعار بتتخزن في نفس مخزن الملفات: bucket على Supabase (دائم) أو ملف محلي.
+// الأولوية للمخزن الدائم، والملف المحلي بيفضل شغال كنسخة للتطوير والاختبار.
+const CATALOG_KEY = "config/catalog-overrides.json";
+
 async function readCatalogOverrides() {
+  // المخزن الدائم بيتقرأ بس لما نكون شغالين على Supabase Storage
+  if (storageDriver === "supabase") {
+    try {
+      const remote = await storageGet(CATALOG_KEY).catch(() => null);
+      if (remote) {
+        const parsed = JSON.parse(remote.toString("utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+  }
   try {
     const raw = await readFile(CATALOG_FILE, "utf8");
     const parsed = JSON.parse(raw);
@@ -1492,6 +1506,16 @@ async function readCatalogOverrides() {
   } catch {
     return {};
   }
+}
+
+async function writeCatalogOverrides(overrides) {
+  const body = Buffer.from(JSON.stringify(overrides, null, 2), "utf8");
+  // على Supabase: المخزن الدائم أولًا (مش بيضيع مع النشر). محليًا: الملف بس.
+  if (storageDriver === "supabase") {
+    await storagePut(CATALOG_KEY, body, "application/json").catch(() => null);
+  }
+  await writeFile(CATALOG_FILE, body).catch(() => null);
+  return overrides;
 }
 
 function applyCatalogOverrides(overrides) {
@@ -1638,7 +1662,7 @@ app.put("/api/admin/services", adminRateLimit, requireAdmin, async (req, res) =>
         updatedAt: new Date().toISOString()
       };
     }
-    await writeFile(CATALOG_FILE, JSON.stringify(overrides, null, 2), "utf8");
+    await writeCatalogOverrides(overrides);
     console.log("[admin] services_updated", JSON.stringify({ count: items.length }));
     return res.json({ success: true, services: applyCatalogOverrides(overrides), overrides });
   } catch (error) {

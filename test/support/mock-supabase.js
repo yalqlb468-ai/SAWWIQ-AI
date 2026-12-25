@@ -201,6 +201,64 @@ export async function createMockSupabase(options = {}) {
     return res.json(null);
   });
 
+  /* ---------- Storage (bucket بسيط في الذاكرة) ---------- */
+  const objects = new Map(); // "<bucket>/<key>" -> { buffer, contentType }
+
+  app.use("/storage/v1", (req, res, next) => {
+    // لو express.json استهلك الجسم (طلبات JSON) مفيش حاجة نستناها
+    if (req.readableEnded) {
+      req.rawBody = Buffer.alloc(0);
+      return next();
+    }
+    // بنجمع الجسم الخام بنفسنا عشان الملفات الثنائية (مش JSON)
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      req.rawBody = Buffer.concat(chunks);
+      next();
+    });
+    req.on("error", () => next());
+  });
+
+  app.use("/storage/v1", (req, res) => {
+    const full = String(req.path || "").replace(/^\//, "");
+    const parts = full.split("/");
+    const action = parts[0];               // object | object/list | object/sign
+    const bucket = parts[1] || "";
+    const key = parts.slice(2).join("/");
+
+    if (action === "object" && parts[1] === "list") {
+      let parsed = req.body && typeof req.body === "object" ? req.body : {};
+      if ((!parsed || !parsed.prefix) && req.rawBody && req.rawBody.length) {
+        try { parsed = JSON.parse(req.rawBody.toString("utf8")); } catch {}
+      }
+      const prefix = String(parsed.prefix || "");
+      const bucketName = parts[2] || "";
+      const rows = [...objects.keys()]
+        .filter((k) => k.startsWith(`${bucketName}/${prefix}`))
+        .map((k) => ({ name: k.slice(`${bucketName}/${prefix}`.length) }));
+      return res.json(rows);
+    }
+    if (req.method === "POST" && action === "object") {
+      const payload = req.rawBody && req.rawBody.length
+        ? req.rawBody
+        : Buffer.from(JSON.stringify(req.body === undefined ? {} : req.body));
+      objects.set(`${bucket}/${key}`, { buffer: payload, contentType: req.get("content-type") || "" });
+      return res.json({ Key: `${bucket}/${key}` });
+    }
+    if (req.method === "GET" && action === "object") {
+      const found = objects.get(`${bucket}/${key}`);
+      if (!found) return res.status(404).json({ error: "not_found" });
+      res.set("Content-Type", found.contentType || "application/octet-stream");
+      return res.end(found.buffer);
+    }
+    if (req.method === "DELETE" && action === "object") {
+      const existed = objects.delete(`${bucket}/${key}`);
+      return res.json({ message: existed ? "deleted" : "not_found" });
+    }
+    return res.status(400).json({ error: "unsupported_storage_call" });
+  });
+
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   return {
@@ -209,6 +267,7 @@ export async function createMockSupabase(options = {}) {
     users,
     tables,
     calls,
+    objects,
     table,
     get url() {
       const address = server.address();
