@@ -2741,6 +2741,9 @@ closeAuthModal();
 updateAuthUI();
 updateVerifyCard();
 
+// نجيب وسائل الدفع فورًا عشان خطوة الدفع في الرحلة تبقى صح من أول لحظة
+loadPaymentMethods();
+
 alert(authMode === "register" ? "تم إنشاء الحساب بنجاح ✅" : "تم تسجيل الدخول ✅");
 
 navigate("dashboard");
@@ -5136,6 +5139,8 @@ let META_ENABLED = false;
 let metaHealthChecked = false;
 // هل فيه وسيلة تحويل معتمدة برقم استلام؟ (بيحدد خطوة الدفع في الرحلة)
 let paymentReady = false;
+// هل بيانات وسائل الدفع وصلت أصلًا؟ قبلها منعرضش «هيتفتح قريبًا» على العميل بالغلط
+let paymentKnown = false;
 
 // رحلة العميل بتتبني حسب اللي متاح فعلًا: خطوة Meta بتظهر بس لما الميزة مفتوحة،
 // وخطوة الدفع بتتوضح إنها مستنية التفعيل لو مفيش وسيلة مضبوطة.
@@ -5146,10 +5151,11 @@ const steps = [];
 if(META_ENABLED) steps.push({ label: "ربط حساب Meta", action: "connectMetaPlaceholder()" });
 steps.push({ label: "تحليل النشاط", action: "navigate('analysis')" });
 steps.push({ label: "اختيار الباقة", action: "navigate('packages')" });
+const paymentClosed = paymentKnown && !paymentReady;
 steps.push({
-label: paymentReady ? "الدفع" : "الدفع — هيتفتح قريبًا",
-action: paymentReady ? "navigate('payments')" : "",
-muted: !paymentReady
+label: paymentClosed ? "الدفع — هيتفتح قريبًا" : "الدفع",
+action: paymentClosed ? "" : "navigate('payments')",
+muted: paymentClosed
 });
 steps.push({ label: "تجهيز الحملة ومتابعتها", action: "navigate('campaign')" });
 box.innerHTML = steps.map(function(step, index){
@@ -5771,6 +5777,7 @@ if(note){ note.style.display = "block"; note.textContent = error.message || "ت�
 // أيقونة دعم واتساب: أيقونة بس من غير أي رقم مكتوب، وبتظهر فقط لو الرقم مضبوط في الإعدادات
 function applySupportWhatsapp(support, methodsCount){
 paymentReady = Number(methodsCount || 0) > 0;
+paymentKnown = true;
 renderJourney();
 const number = support && support.whatsapp ? String(support.whatsapp).replace(/[^0-9]/g, "") : "";
 const icon = document.getElementById("supportWhatsappIcon");
