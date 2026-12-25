@@ -1585,6 +1585,11 @@ style="margin-top:25px"
 
 </div>
 
+<div class="card" id="paymentMethodsCard" style="margin-bottom:16px">
+<h3>وسائل التحويل المعتمدة</h3>
+<div id="paymentMethodsList" style="font-size:14px;color:#334155">سجّل الدخول لعرض وسائل التحويل المتاحة.</div>
+</div>
+
 <div class="payment-grid">
 
 <div
@@ -2515,6 +2520,8 @@ renderDashboard();
 if(page === "payments"){
 
 renderPaymentDetails();
+
+loadPaymentMethods();
 
 }
 
@@ -5571,6 +5578,32 @@ if(note){ note.style.display = "block"; note.textContent = "اترفع الإث�
 await openPayCard(payOrderId);
 }catch(error){
 if(note){ note.style.display = "block"; note.textContent = error.message || "تعذر رفع الإثبات."; }
+}
+}
+
+async function loadPaymentMethods(){
+const box = document.getElementById("paymentMethodsList");
+if(!box) return;
+if(!authToken){ box.textContent = "سجّل الدخول لعرض وسائل التحويل المتاحة."; return; }
+try{
+const response = await fetch(API_BASE + "/api/payment-methods", { headers: { "Authorization": "Bearer " + authToken } });
+const data = await response.json().catch(function(){ return null; });
+if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تحميل الوسائل.");
+const staticGrid = document.querySelector("#payments .payment-grid");
+if(!data.methods.length){
+// مفيش وسائل مضبوطة من الإدارة: نسيب الكروت القديمة زي ما هي
+box.innerHTML = '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل — كلّم الدعم.</div>';
+if(staticGrid) staticGrid.style.display = "";
+return;
+}
+// القايمة اللي من الإدارة هي المرجع، فبنخفي الكروت الثابتة القديمة
+if(staticGrid) staticGrid.style.display = "none";
+box.innerHTML = data.methods.map(function(m){
+return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
+'<b>' + escapeHTML(m.label) + '</b><br><span style="direction:ltr;display:inline-block;font-size:13px">' + escapeHTML(m.details || "") + '</span></div>';
+}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">التحويل بيتم على وسيلة من دول، وبعدها ترفع الإثبات من طلبك.</div>';
+}catch(error){
+box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر تحميل الوسائل.") + '</div>';
 }
 }
 

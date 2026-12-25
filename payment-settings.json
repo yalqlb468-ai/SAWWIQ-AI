@@ -2,17 +2,11 @@
   "methods": [
     {
       "key": "usdt",
-      "label": "USDT — شبكة TRC20",
-      "details": "TXYZ-test-address",
+      "label": "USDT — TRC20",
+      "details": "TXYZ",
       "enabled": true
-    },
-    {
-      "key": "vodafone",
-      "label": "فودافون كاش",
-      "details": "0100-test",
-      "enabled": false
     }
   ],
-  "updatedAt": "2026-12-25T11:20:58.162Z",
-  "updatedBy": "8cc31f2f-f22f-4ac7-aec1-dfdf3fb674a8"
+  "updatedAt": "2026-12-25T11:21:35.654Z",
+  "updatedBy": "b455d90f-23fe-4939-8feb-dba005f99e5a"
 }

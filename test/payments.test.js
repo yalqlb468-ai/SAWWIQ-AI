@@ -169,3 +169,17 @@ test("إعدادات الدفع للأدمن بس", async () => {
   const write = await setMethods(customer.token, [{ key: "x", label: "y" }]);
   assert.ok([401, 403].includes(write.status));
 });
+
+test("وسائل التحويل المعتمدة متاحة لأي مستخدم مسجل، ومن غير تسجيل دخول 401", async () => {
+  const admin = await adminToken();
+  await setMethods(admin, [{ key: "usdt", label: "USDT — TRC20", details: "TXYZ", enabled: true }]);
+  const customer = await customerWithCampaign();
+
+  const guest = await app.api("/api/payment-methods");
+  assert.equal(guest.status, 401, "من غير تسجيل دخول مفيش وسائل");
+
+  const res = await app.api("/api/payment-methods", { token: customer.token });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.json.methods.length, 1);
+  assert.equal(res.json.methods[0].key, "usdt");
+});

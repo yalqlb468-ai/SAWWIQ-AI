@@ -131,7 +131,8 @@ test("اختبار متصفح: تسجيل من الواجهة + طلب + لوح�
     await page.click("#campaign button[onclick='launchAICampaign()']");
     await new Promise((resolve) => setTimeout(resolve, 3000));
     const payment = await page.$$(".payment");
-    if (payment.length) {
+    const paymentBox = payment.length ? await payment[0].boundingBox() : null;
+    if (paymentBox) {
       await payment[0].click();
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }

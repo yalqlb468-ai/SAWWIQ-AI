@@ -2416,6 +2416,15 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
   return res.json({ success: true, methods: settings.methods, updatedAt: settings.updatedAt });
 });
 
+// أي مستخدم مسجل: وسائل التحويل المعتمدة (بدون أي بيانات حساسة غير المطلوبة للتحويل)
+app.get("/api/payment-methods", requireAuth, async (req, res) => {
+  const settings = await readPaymentSettings();
+  return res.json({
+    success: true,
+    methods: settings.methods.filter((m) => m.enabled).map((m) => ({ key: m.key, label: m.label, details: m.details }))
+  });
+});
+
 // العميل: مبلغ العمولة + وسائل التحويل المتاحة + حالة الدفع
 app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
   try {
