@@ -3,6 +3,9 @@
  * مفيش أي اتصال بالإنترنت ولا بأي خدمة حقيقية.
  */
 import { once } from "node:events";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createMockSupabase } from "./mock-supabase.js";
 import { createMockMeta } from "./mock-meta.js";
 import { createMockMail } from "./mock-mail.js";
@@ -13,6 +16,10 @@ export async function bootApp({ meta = false, mail: withMail = true, metaOptions
   const supabase = await createMockSupabase(supabaseOptions);
   const metaServer = meta ? await createMockMeta(metaOptions) : null;
   const mail = await createMockMail();
+
+  // كل اختبار بيكتب في مجلد بيانات مؤقت — عشان مايلوثش payment-settings.json في الريبو
+  const dataDir = await mkdtemp(path.join(tmpdir(), "sawwiq-data-"));
+  process.env.SAWWIQ_DATA_DIR = dataDir;
 
   process.env.SUPABASE_URL = supabase.url;
   process.env.SUPABASE_SECRET_KEY = "test-secret-key";

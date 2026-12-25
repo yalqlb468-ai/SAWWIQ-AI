@@ -1,15 +1,25 @@
 {
   "methods": [
     {
-      "key": "vodafone_cash",
-      "label": "فودافون كاش",
-      "details": "0100-TEST-WALLET",
+      "key": "etisalat_cash",
+      "label": "اتصالات كاش",
+      "details": "",
       "enabled": true
+    },
+    {
+      "key": "zain_cash",
+      "label": "زين كاش",
+      "details": "",
+      "enabled": false
+    },
+    {
+      "key": "usdt_trc20",
+      "label": "Binance USDT (TRC20)",
+      "details": "",
+      "enabled": false
     }
   ],
   "support": {
-    "whatsapp": "201000000000"
-  },
-  "updatedAt": "2026-12-25T11:38:20.163Z",
-  "updatedBy": "a54aa67b-9857-4bb7-9b06-8b3c2e911d7e"
+    "whatsapp": "201114858309"
+  }
 }

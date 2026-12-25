@@ -38,12 +38,14 @@ const adminToken = adminLogin.json.token;
 const save = await app.api("/api/admin/payment-settings", {
   method: "PUT",
   token: adminToken,
-  body: { methods: [
-    { key: "zain_cash", label: "زين كاش", details: "0790000001", enabled: true },
-    { key: "vodafone_cash", label: "فودافون كاش", details: "01000000002", enabled: true },
-    { key: "etisalat_cash", label: "اتصالات كاش", details: "", enabled: true },
-    { key: "usdt_trc20", label: "USDT TRC20", details: "", enabled: false }
-  ], support: { whatsapp: "201000000000" } }
+  body: {
+    methods: [
+      { key: "etisalat_cash", label: "اتصالات كاش", details: "", enabled: true },
+      { key: "zain_cash", label: "زين كاش", details: "", enabled: false },
+      { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "", enabled: false }
+    ],
+    support: { whatsapp: "+201114858309" }
+  }
 });
 console.log("settings:", save.status, JSON.stringify(save.json && save.json.methods));
 
@@ -111,7 +113,8 @@ try {
   console.log("payments page text:", publicText.slice(0, 600));
   const btnText = await page.$eval("#paymentsPrimaryAction", (el) => el.innerText.trim());
   const supportShown = await page.$eval("#paymentsSupportLink", (el) => getComputedStyle(el).display !== "none").catch(() => false);
-  console.log("primary button:", btnText, "| support link:", supportShown);
+  const supportHref = await page.$eval("#paymentsSupportLink a", (el) => el.href).catch(() => "(none)");
+  console.log("primary button:", btnText, "| support link:", supportShown, "| href:", supportHref);
   await page.screenshot({ path: `${OUT}/04-صفحة-الدفع-العامة.png`, fullPage: true });
 } finally {
   await browser.close();

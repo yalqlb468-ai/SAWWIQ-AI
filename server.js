@@ -2348,11 +2348,15 @@ app.get("/api/admin/orders", adminRateLimit, requireAdmin, async (req, res) => {
 
 // أنواع وسائل التحويل المدعومة — النوع في الكود، ورقم الاستلام بيتضبط من لوحة الأدمن
 const PAYMENT_METHOD_TYPES = [
-  { key: "zain_cash", label: "زين كاش", country: "JO", kind: "wallet" },
-  { key: "vodafone_cash", label: "فودافون كاش", country: "EG", kind: "wallet" },
   { key: "etisalat_cash", label: "اتصالات كاش", country: "EG", kind: "wallet" },
-  { key: "usdt_trc20", label: "USDT TRC20", country: "", kind: "crypto" },
-  { key: "binance_pay", label: "Binance Pay", country: "", kind: "crypto" }
+  { key: "zain_cash", label: "زين كاش", country: "JO", kind: "wallet" },
+  { key: "usdt_trc20", label: "Binance USDT (TRC20)", country: "", kind: "crypto" }
+];
+
+// وسائل معلنة «متاح قريبًا» — بتظهر كسطر معلومة للعميل، ومش قابلة للاختيار ولا ليها مسار دفع
+const SOON_PAYMENT_METHODS = [
+  { key: "bank_transfer", label: "تحويل بنكي" },
+  { key: "card_payment", label: "دفع بالبطاقة" }
 ];
 const PAYMENT_METHOD_TYPE_MAP = new Map(PAYMENT_METHOD_TYPES.map((t) => [t.key, t]));
 
@@ -2435,6 +2439,7 @@ app.get("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
     success: true,
     methods: settings.methods,
     types: PAYMENT_METHOD_TYPES,
+    soon: SOON_PAYMENT_METHODS,
     support: { whatsapp: (settings.support && settings.support.whatsapp) || "" },
     updatedAt: settings.updatedAt || null
   });
@@ -2447,7 +2452,9 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
   const methods = [];
   for (const item of incoming) {
     const key = String(item && item.key || "").trim().toLowerCase().slice(0, 40);
-    if (!/^[a-z0-9_]{2,40}$/.test(key)) return res.status(400).json({ success: false, error: "معرّف الوسيلة غير صالح." });
+    if (!PAYMENT_METHOD_TYPE_MAP.has(key)) {
+      return res.status(400).json({ success: false, code: "unknown_method", error: "وسيلة التحويل دي مش موجودة في القايمة المعتمدة." });
+    }
     const type = PAYMENT_METHOD_TYPE_MAP.get(key) || null;
     const label = String(item && item.label || "").trim().slice(0, 60) || (type && type.label) || key;
     const details = String(item && item.details || "").trim().slice(0, 200);
@@ -2455,7 +2462,11 @@ app.put("/api/admin/payment-settings", adminRateLimit, requireAdmin, async (req,
     methods.push({ key, label, details, enabled: item.enabled !== false });
   }
   const supportInput = req.body && req.body.support && typeof req.body.support === "object" ? req.body.support : null;
-  const supportWhatsapp = cleanSupportWhatsapp(supportInput ? supportInput.whatsapp : "");
+  // لو الطلب مش بيبعت support، بنحافظ على الرقم المحفوظ بدل ما نصفّره
+  const currentSettings = supportInput ? null : await readPaymentSettings();
+  const supportWhatsapp = supportInput
+    ? cleanSupportWhatsapp(supportInput.whatsapp)
+    : cleanSupportWhatsapp(currentSettings && currentSettings.support && currentSettings.support.whatsapp);
   if (supportInput && String(supportInput.whatsapp || "").trim() && !supportWhatsapp) {
     return res.status(400).json({ success: false, error: "رقم الدعم لازم يكون أرقام بس (من ٨ لـ ١٥ رقم) مع كود الدولة." });
   }
@@ -2477,6 +2488,7 @@ app.get("/api/payment-methods", requireAuth, async (req, res) => {
   return res.json({
     success: true,
     methods: visiblePaymentMethods(settings),
+    soon: SOON_PAYMENT_METHODS,
     support: { whatsapp: support }
   });
 });
@@ -2498,6 +2510,7 @@ app.get("/api/orders/:orderCode/payment", requireAuth, async (req, res) => {
       amount: fee,
       currency: "USD",
       methods: visiblePaymentMethods(settings, { withDetails: true }),
+      soon: SOON_PAYMENT_METHODS,
       status: state.status || "none",
       method: state.method || null,
       proofName: state.proofName || null,

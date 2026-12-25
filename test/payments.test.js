@@ -63,9 +63,9 @@ async function ensureWallet() {
   if (walletReady) return;
   const admin = await adminToken();
   const saved = await setMethods(admin, [
-    { key: "vodafone_cash", label: "فودافون كاش", details: "0100-TEST-WALLET", enabled: true },
+    { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: true },
     { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
-    { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: false }
+    { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "", enabled: false }
   ]);
   assert.equal(saved.status, 200, saved.text);
   walletReady = true;
@@ -77,15 +77,15 @@ const uploadProof = async (token, code, body = PNG, mime = "image/png") => {
     method: "POST",
     token,
     raw: body,
-    headers: { "Content-Type": mime, "x-file-name": encodeURIComponent("إثبات-التحويل.png"), "x-payment-method": "vodafone_cash" }
+    headers: { "Content-Type": mime, "x-file-name": encodeURIComponent("إثبات-التحويل.png"), "x-payment-method": "etisalat_cash" }
   });
 };
 
 test("الأدمن يضبط وسائل التحويل، والعميل يشوف المبلغ والوسائل", async () => {
   const admin = await adminToken();
   const saved = await setMethods(admin, [
-    { key: "usdt", label: "USDT — شبكة TRC20", details: "TXYZ-test-address", enabled: true },
-    { key: "vodafone", label: "فودافون كاش", details: "0100-test", enabled: false }
+    { key: "usdt_trc20", label: "Binance USDT — شبكة TRC20", details: "TXYZ-test-address", enabled: true },
+    { key: "zain_cash", label: "زين كاش", details: "0799-test", enabled: false }
   ]);
   assert.equal(saved.status, 200, saved.text);
 
@@ -96,7 +96,7 @@ test("الأدمن يضبط وسائل التحويل، والعميل يشوف 
   assert.equal(view.json.amount, 15, "عمولة 15% على 100");
   assert.equal(view.json.status, "none");
   assert.equal(view.json.methods.length, 1, "الوسيلة المعطّلة مش ظاهرة");
-  assert.equal(view.json.methods[0].key, "usdt");
+  assert.equal(view.json.methods[0].key, "usdt_trc20");
   assert.equal(view.json.methods[0].details, "TXYZ-test-address");
 });
 
@@ -206,7 +206,7 @@ test("إعدادات الدفع للأدمن بس", async () => {
 
 test("وسائل التحويل المعتمدة متاحة لأي مستخدم مسجل، ومن غير تسجيل دخول 401", async () => {
   const admin = await adminToken();
-  await setMethods(admin, [{ key: "usdt", label: "USDT — TRC20", details: "TXYZ", enabled: true }]);
+  await setMethods(admin, [{ key: "usdt_trc20", label: "Binance USDT — TRC20", details: "TXYZ", enabled: true }]);
   const customer = await customerWithCampaign();
 
   const guest = await app.api("/api/payment-methods");
@@ -215,28 +215,28 @@ test("وسائل التحويل المعتمدة متاحة لأي مستخدم 
   const res = await app.api("/api/payment-methods", { token: customer.token });
   assert.equal(res.status, 200, res.text);
   assert.equal(res.json.methods.length, 1);
-  assert.equal(res.json.methods[0].key, "usdt");
+  assert.equal(res.json.methods[0].key, "usdt_trc20");
   assert.equal(res.json.methods[0].details, undefined, "أرقام المحافظ مش بتظهر في القائمة العامة");
 });
 
 test("وسيلة من غير رقم استلام مش بتظهر للعميل خالص", async () => {
   const admin = await adminToken();
   const saved = await setMethods(admin, [
-    { key: "vodafone_cash", label: "فودافون كاش", details: "0100-TEST-WALLET", enabled: true },
+    { key: "etisalat_cash", label: "اتصالات كاش", details: "0111-TEST-WALLET", enabled: true },
     { key: "zain_cash", label: "زين كاش", details: "", enabled: true },
-    { key: "etisalat_cash", label: "اتصالات كاش", details: "   ", enabled: true }
+    { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "   ", enabled: true }
   ]);
   assert.equal(saved.status, 200, saved.text);
 
   const customer = await customerWithCampaign();
   const list = await app.api("/api/payment-methods", { token: customer.token });
   assert.equal(list.status, 200, list.text);
-  assert.deepEqual(list.json.methods.map((m) => m.key), ["vodafone_cash"], "اللي من غير رقم مش موجود");
+  assert.deepEqual(list.json.methods.map((m) => m.key), ["etisalat_cash"], "اللي من غير رقم مش موجود");
 
   const view = await getPayment(customer.token, customer.order.id);
   assert.equal(view.status, 200, view.text);
-  assert.deepEqual(view.json.methods.map((m) => m.key), ["vodafone_cash"]);
-  assert.equal(view.json.methods[0].details, "0100-TEST-WALLET");
+  assert.deepEqual(view.json.methods.map((m) => m.key), ["etisalat_cash"]);
+  assert.equal(view.json.methods[0].details, "0111-TEST-WALLET");
 });
 
 test("رقم المحفظة لصاحب الطلب بس، وبعد تأكيد الطلب", async () => {
@@ -294,7 +294,7 @@ test("رقم الدعم اختياري: بيتحفظ من الإعدادات، �
   const empty = await app.api("/api/admin/payment-settings", {
     method: "PUT",
     token: admin,
-    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "" } }
+    body: { methods: [{ key: "etisalat_cash", details: "0111-TEST-WALLET", enabled: true }], support: { whatsapp: "" } }
   });
   assert.equal(empty.status, 200, empty.text);
   const none = await app.api("/api/payment-methods", { token: customer.token });
@@ -303,7 +303,7 @@ test("رقم الدعم اختياري: بيتحفظ من الإعدادات، �
   const saved = await app.api("/api/admin/payment-settings", {
     method: "PUT",
     token: admin,
-    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "+20 100 000 0000" } }
+    body: { methods: [{ key: "etisalat_cash", details: "0111-TEST-WALLET", enabled: true }], support: { whatsapp: "+20 100 000 0000" } }
   });
   assert.equal(saved.status, 200, saved.text);
   const withSupport = await app.api("/api/payment-methods", { token: customer.token });
@@ -313,7 +313,40 @@ test("رقم الدعم اختياري: بيتحفظ من الإعدادات، �
   const bad = await app.api("/api/admin/payment-settings", {
     method: "PUT",
     token: admin,
-    body: { methods: [{ key: "vodafone_cash", details: "0100-TEST-WALLET", enabled: true }], support: { whatsapp: "call me" } }
+    body: { methods: [{ key: "etisalat_cash", details: "0111-TEST-WALLET", enabled: true }], support: { whatsapp: "call me" } }
   });
   assert.equal(bad.status, 400, "رقم دعم غير صالح بيترفض");
+});
+
+test("قايمة الوسائل النهائية: فودافون مش موجودة، والبنك والبطاقة «قريبًا» ومش قابلة للاختيار", async () => {
+  const admin = await adminToken();
+  const customer = await sharedSession();
+
+  const settings = await app.api("/api/admin/payment-settings", { token: admin });
+  const keys = settings.json.types.map((t) => t.key);
+  assert.deepEqual(keys, ["etisalat_cash", "zain_cash", "usdt_trc20"], "اتصالات وزين وUSDT بس");
+  assert.ok(!keys.includes("vodafone_cash"), "فودافون اتشالت من القايمة");
+  assert.deepEqual(settings.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"]);
+
+  const rejected = await setMethods(admin, [{ key: "vodafone_cash", label: "فودافون كاش", details: "0100", enabled: true }]);
+  assert.equal(rejected.status, 400, "مينفعش تضيف وسيلة مش في القايمة");
+  assert.equal(rejected.json.code, "unknown_method");
+
+  await setMethods(admin, [
+    { key: "etisalat_cash", label: "اتصالات كاش", details: "", enabled: true },
+    { key: "zain_cash", label: "زين كاش", details: "", enabled: false },
+    { key: "usdt_trc20", label: "Binance USDT (TRC20)", details: "", enabled: false }
+  ]);
+  const list = await app.api("/api/payment-methods", { token: customer.token });
+  assert.equal(list.status, 200, list.text);
+  assert.deepEqual(list.json.methods, [], "مفيش وسيلة بأرقام لسه");
+  assert.deepEqual(list.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"]);
+  assert.ok(!JSON.stringify(list.json).includes("فودافون"), "اسم فودافون مش موجود في أي رد");
+  assert.equal(list.json.support.whatsapp, "201000000000", "رقم الدعم اللي اتحفظ في الاختبار اللي قبله");
+
+  const freshOrder = await newOrderFor(customer);
+  const view = await getPayment(customer.token, freshOrder.id);
+  assert.equal(view.status, 200, view.text);
+  assert.deepEqual(view.json.methods, [], "مفيش أرقام محافظ للعميل");
+  assert.deepEqual(view.json.soon.map((s) => s.key), ["bank_transfer", "card_payment"], "البنك والبطاقة معلنة قريبًا بس");
 });

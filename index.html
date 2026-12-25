@@ -1590,58 +1590,6 @@ style="margin-top:25px"
 <div id="paymentMethodsList" style="font-size:14px;color:#334155">سجّل الدخول لعرض وسائل التحويل المتاحة.</div>
 </div>
 
-<div class="payment-grid">
-
-<div
-class="payment"
-id="pay-binance"
-onclick="selectPaymentMethod('Binance Pay')"
->
-
-<div class="payment-icon">🟡</div>
-<h3>Binance Pay</h3>
-<p>الدفع عبر بايننس</p>
-
-</div>
-
-<div
-class="payment"
-id="pay-usdt"
-onclick="selectPaymentMethod('USDT TRC20')"
->
-
-<div class="payment-icon">₮</div>
-<h3>USDT TRC20</h3>
-<p>تحويل USDT</p>
-
-</div>
-
-<div
-class="payment"
-id="pay-vodafone"
-onclick="selectPaymentMethod('Vodafone Cash / InstaPay مصر')"
->
-
-<div class="payment-icon">🇪🇬</div>
-<h3>مصر</h3>
-<p>Vodafone Cash / InstaPay</p>
-
-</div>
-
-<div
-class="payment"
-id="pay-jordan"
-onclick="selectPaymentMethod('Zain Cash / Orange Money الأردن')"
->
-
-<div class="payment-icon">🇯🇴</div>
-<h3>الأردن</h3>
-<p>Zain Cash / Orange Money</p>
-
-</div>
-
-</div>
-
 <div class="form-card">
 
 <div
@@ -4266,7 +4214,7 @@ try{
 const response = await fetch(API_BASE + "/api/admin/payment-settings", { headers: adminHeaders() });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر قراءة وسائل التحويل.");
-adminPaymentCache = { types: data.types || [], methods: data.methods || [], support: data.support || { whatsapp: "" } };
+adminPaymentCache = { types: data.types || [], soon: data.soon || [], methods: data.methods || [], support: data.support || { whatsapp: "" } };
 card.style.display = "block";
 renderAdminPaymentSettings();
 }catch(error){
@@ -4280,6 +4228,12 @@ const box = document.getElementById("adminPaymentsList");
 if(!box || !adminPaymentCache) return;
 const saved = {};
 adminPaymentCache.methods.forEach(function(m){ saved[m.key] = m; });
+const soonRows = (adminPaymentCache.soon || []).map(function(item){
+return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #1e293b;opacity:.75">' +
+'<div style="width:130px;font-size:13.5px">' + escapeHTML(item.label) + '</div>' +
+'<div style="flex:1;font-size:12.5px;color:#94a3b8">متاح قريبًا — مش قابل للاختيار ومفيش مسار دفع</div>' +
+'</div>';
+}).join("");
 box.innerHTML = adminPaymentCache.types.map(function(type){
 const current = saved[type.key] || { details: "", enabled: false };
 return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #1e293b">' +
@@ -4287,7 +4241,7 @@ return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border
 '<input type="text" data-pay-key="' + escapeHTML(type.key) + '" value="' + escapeHTML(current.details || "") + '" placeholder="رقم الاستلام" style="flex:1;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;direction:ltr">' +
 '<label style="font-size:12.5px;color:#94a3b8;display:flex;align-items:center;gap:4px"><input type="checkbox" data-pay-enabled="' + escapeHTML(type.key) + '"' + (current.enabled ? ' checked' : '') + '> مفعّلة</label>' +
 '</div>';
-}).join("");
+}).join("") + soonRows;
 const supportInput = document.getElementById("adminSupportWhatsapp");
 if(supportInput) supportInput.value = (adminPaymentCache.support && adminPaymentCache.support.whatsapp) || "";
 }
@@ -4307,7 +4261,7 @@ const support = { whatsapp: String(supportField ? supportField.value : "").trim(
 const response = await fetch(API_BASE + "/api/admin/payment-settings", { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ methods: methods, support: support }) });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر حفظ وسائل التحويل.");
-adminPaymentCache = { types: adminPaymentCache.types, methods: data.methods || [], support: data.support || support };
+adminPaymentCache = { types: adminPaymentCache.types, soon: adminPaymentCache.soon || [], methods: data.methods || [], support: data.support || support };
 renderAdminPaymentSettings();
 if(note){ note.style.display = "block"; note.textContent = "تم الحفظ — الوسائل اللي من غير رقم استلام مش هتظهر للعميل."; }
 }catch(error){
@@ -5645,6 +5599,9 @@ return '<label style="display:block;text-align:right;border:1px solid #cbd5e1;bo
 '<a href="#" data-wallet="' + escapeHTML(m.details || "") + '" onclick="copyWalletNumber(event, this)" style="font-size:12px;color:#2563eb;text-decoration:none">نسخ الرقم</a>' +
 '</label>';
 }).join("") || '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل برقم استلام — كلّم الدعم.</div>';
+const soonInfo = (data.soon || []).length
+? '<div style="font-size:12px;color:#64748b;margin-top:8px">متاح قريبًا (مش قابل للاختيار): ' + data.soon.map(function(x){ return escapeHTML(x.label); }).join(" · ") + '</div>'
+: "";
 const statusText = data.status === "confirmed"
 ? '<div style="color:#166534;font-weight:700">✅ العمولة اتأكدت ' + (data.confirmedAt ? new Date(data.confirmedAt).toLocaleString("ar-LY") : "") + '</div>'
 : data.status === "proof_uploaded"
@@ -5662,7 +5619,7 @@ const upload = data.status === "confirmed" ? "" :
 body.innerHTML =
 '<div>مبلغ عمولة سَوِّق المستحق: <b>$' + Number(data.amount || 0).toFixed(2) + '</b> <span style="font-size:12px;color:#64748b">(ميزانية الإعلان بتتدفع لميتا من حسابك — مش من هنا)</span></div>' +
 '<div style="margin-top:8px">حوّل المبلغ على الرقم اللي جنب الوسيلة، وبعدها ارفع الإيصال:</div>' + methods +
-'<div style="margin-top:8px">' + statusText + '</div>' + upload;
+'<div style="margin-top:8px">' + statusText + '</div>' + soonInfo + upload;
 }catch(error){
 body.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر قراءة حالة الدفع.") + '</div>';
 }
@@ -5730,11 +5687,13 @@ try{
 const response = await fetch(API_BASE + "/api/payment-methods", { headers: { "Authorization": "Bearer " + authToken } });
 const data = await response.json().catch(function(){ return null; });
 if(!response.ok || !data || !data.success) throw new Error((data && data.error) || "تعذر تحميل الوسائل.");
-const staticGrid = document.querySelector("#payments .payment-grid");
+renderPaymentsSupport(data.support);
+const soonLine = (data.soon || []).length
+? '<div style="font-size:12.5px;color:#64748b;margin-top:8px">متاح قريبًا (مش قابل للاختيار دلوقتي): ' + data.soon.map(function(x){ return escapeHTML(x.label); }).join(" · ") + '</div>'
+: "";
 if(!data.methods.length){
-// مفيش وسائل مضبوطة من الإدارة: نسيب الكروت القديمة زي ما هي
-box.innerHTML = '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل — كلّم الدعم.</div>';
-if(staticGrid) staticGrid.style.display = "";
+// مفيش وسيلة معتمدة بأرقام لسه — بنعلن بس اللي «قريبًا»
+box.innerHTML = '<div class="empty">الإدارة لسه مضبطتش وسيلة تحويل برقم استلام — كلّم الدعم.</div>' + soonLine;
 return;
 }
 // القايمة اللي من الإدارة هي المرجع، فبنخفي الكروت الثابتة القديمة
@@ -5742,7 +5701,7 @@ if(staticGrid) staticGrid.style.display = "none";
 box.innerHTML = data.methods.map(function(m){
 return '<div style="border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin:6px 0">' +
 '<b>' + escapeHTML(m.label) + '</b>' + (m.country ? ' <span style="font-size:12px;color:#64748b">(' + escapeHTML(m.country) + ')</span>' : '') + '</div>';
-}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">رقم الاستلام بيظهر جوه الطلب بعد تأكيده.</div>';
+}).join("") + '<div style="font-size:12px;color:#64748b;margin-top:6px">رقم الاستلام بيظهر جوه الطلب بعد تأكيده.</div>' + soonLine;
 renderPaymentsSupport(data.support);
 }catch(error){
 box.innerHTML = '<div class="empty">' + escapeHTML(error.message || "تعذر تحميل الوسائل.") + '</div>';
