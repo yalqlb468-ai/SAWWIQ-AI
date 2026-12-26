@@ -2298,10 +2298,28 @@ placeholder="example@email.com"
 
 <label>رقم الهاتف</label>
 
+<div style="display:flex;gap:8px;direction:ltr">
+
+<input
+id="authPhoneCodeInput"
+readonly
+aria-label="كود الدولة"
+style="width:86px;text-align:center;font-weight:bold;background:#f1f5f9;flex:0 0 auto"
+value="+"
+>
+
 <input
 id="authPhoneInput"
-placeholder="رقم الهاتف"
+inputmode="numeric"
+autocomplete="tel-national"
+placeholder="الأرقام بس — مثال: 911234567"
+style="flex:1 1 auto"
+oninput="this.value=this.value.replace(/[^0-9]/g,'')"
 >
+
+</div>
+
+<div style="font-size:12px;color:#64748b;margin-top:6px">كود الدولة بيتحط لوحده حسب البلد — اكتب الأرقام بس.</div>
 
 </div>
 
@@ -2309,7 +2327,7 @@ placeholder="رقم الهاتف"
 
 <label>الدولة</label>
 
-<select id="authCountryInput">
+<select id="authCountryInput" onchange="syncPhoneCode()">
 
 <option value="">اختر الدولة</option>
 <option>ليبيا</option>
@@ -2535,6 +2553,8 @@ refreshStudioMachine();
 
 function openAuthModal(mode){
 
+syncPhoneCode();
+
 const modal =
 document.getElementById("authModal");
 
@@ -2646,12 +2666,56 @@ setAuthError("");
 }
 
 
+// أكواد الاتصال الدولية حسب البلد في القايمة — بتتحط لوحدها في خانة منفصلة
+const COUNTRY_DIAL_CODES = {
+"ليبيا":"+218",
+"مصر":"+20",
+"الأردن":"+962",
+"السعودية":"+966",
+"الإمارات":"+971",
+"الكويت":"+965",
+"قطر":"+974",
+"البحرين":"+973",
+"عمان":"+968",
+"العراق":"+964",
+"تونس":"+216",
+"الجزائر":"+213",
+"المغرب":"+212"
+};
+
+function syncPhoneCode(){
+const country = document.getElementById("authCountryInput").value;
+const box = document.getElementById("authPhoneCodeInput");
+if(!box) return;
+box.value = COUNTRY_DIAL_CODES[country] || "+";
+}
+
+// بيرجّع الرقم الدولي الكامل من كود الدولة + الأرقام اللي كتبها العميل
+function composeInternationalPhone(){
+const country = document.getElementById("authCountryInput").value;
+const raw = document.getElementById("authPhoneInput").value || "";
+const digits = raw.replace(/[^0-9]/g,"");
+const code = COUNTRY_DIAL_CODES[country] || "";
+if(!digits) return { ok:false, reason:"empty", phone:"" };
+// لو العميل كتب الكود بنفسه في خانة الرقم، منكررهوش
+let local = digits;
+const codeDigits = code.replace("+","");
+if(codeDigits && local.startsWith(codeDigits) && local.length > codeDigits.length){
+local = local.slice(codeDigits.length);
+}
+if(local.length < 6 || local.length > 12){
+return { ok:false, reason:"length", phone:"" };
+}
+return { ok:true, reason:"", phone: code ? code + local : "+" + local };
+}
+
 async function handleLogin(){
 
 const name = document.getElementById("authNameInput").value.trim();
 const email = document.getElementById("authEmailInput").value.trim();
-const phone = document.getElementById("authPhoneInput").value.trim();
 const country = document.getElementById("authCountryInput").value;
+const phoneInput = document.getElementById("authPhoneInput").value.trim();
+let phone = "";
 const password = document.getElementById("authPasswordInput").value;
 const password2 = document.getElementById("authPassword2Input").value;
 
@@ -2669,15 +2733,20 @@ return;
 
 if(authMode === "register"){
 
-if(!name || !phone || !country){
-setAuthError("الرجاء تعبئة جميع البيانات المطلوبة.");
+if(!name || !phoneInput || !country){
+setAuthError("الرجاء تعبئة جميع البيانات المطلوبة — من ضمنها رقم الهاتف واختيار الدولة.");
 return;
 }
 
-if(!/^\+?[0-9][0-9\s-]{6,18}[0-9]$/.test(phone)){
-setAuthError("رقم الهاتف غير صحيح — اكتبه أرقام بس مع كود الدولة (مثال: +201234567890).");
+const phoneCheck = composeInternationalPhone();
+if(!phoneCheck.ok){
+setAuthError(phoneCheck.reason === "empty"
+? "اكتب رقم الهاتف بالأرقام بس (من غير كود الدولة)."
+: "رقم الهاتف لازم يكون بين 6 و12 رقم من غير كود الدولة — مثال: 911234567.");
 return;
 }
+
+phone = phoneCheck.phone;
 
 if(password.length < 8){
 setAuthError("كلمة المرور 8 أحرف على الأقل.");
