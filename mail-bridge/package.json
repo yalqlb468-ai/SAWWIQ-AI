@@ -1,0 +1,15 @@
+{
+  "name": "sawwiq-mail-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "جسر بريد سَوِّق: يستقبل webhook التطبيق ويبعت عبر Brevo",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "NODE_ENV=test node --test test/bridge.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
