@@ -765,6 +765,10 @@ a.whatsapp:focus-visible{outline:3px solid #fff;outline-offset:2px}
 🎬 الاستوديو
 </button>
 
+<button id="adminNav" onclick="openAdmin()" style="display:none">
+🛠️ الإدارة
+</button>
+
 </div>
 
 <button
@@ -2481,6 +2485,9 @@ JSON.parse(localStorage.getItem("sawwiq_user")) || null;
 let userOrders =
 JSON.parse(localStorage.getItem("sawwiq_orders")) || [];
 
+// طلبات الأدمن في متغير لوحده — طلبات العميل وطلبات الأدمن مايمسحوش بعض
+let adminOrders = [];
+
 let selectedPayment =
 localStorage.getItem("sawwiq_payment") ||
 "لم يتم تحديد طريقة دفع بعد";
@@ -3141,6 +3148,33 @@ const allowed = role === "owner" || role === "admin";
 if(nav) nav.style.display = allowed ? "" : "none";
 }
 
+// زرار الإدارة بيظهر لحساب الأدمن بس
+function updateAdminVisibility(){
+const nav = document.getElementById("adminNav");
+const role = currentUser && currentUser.role;
+if(nav) nav.style.display = role === "admin" ? "" : "none";
+}
+
+// الدور بيتقرأ من localStorage وقت التحميل، فلو الصلاحية اتغيرت على السيرفر
+// الواجهة مش هتعرف غير لما نجيبه من /api/auth/me.
+async function refreshSessionUser(){
+if(!authToken) return null;
+try{
+const response = await fetch(API_BASE + "/api/auth/me", { headers: { "Authorization": "Bearer " + authToken } });
+if(!response.ok) return null;
+const data = await response.json().catch(function(){ return null; });
+if(!data || !data.user) return null;
+currentUser = data.user;
+localStorage.setItem("sawwiq_user", JSON.stringify(currentUser));
+updateAuthUI();
+// لو إحنا على صفحة الإدارة، نعيد تحميلها بالدور الجديد
+if(location.hash === "#admin" || document.getElementById("admin")?.classList.contains("active")){
+openAdmin();
+}
+}catch(e){}
+return currentUser;
+}
+
 async function startStudioRender(){
 const brand = String(document.getElementById("studioBrand").value || "").trim();
 const tagline = String(document.getElementById("studioTagline").value || "").trim();
@@ -3254,6 +3288,8 @@ passwordCard.style.display = currentUser ? "block" : "none";
 }
 
 updateStudioVisibility();
+
+updateAdminVisibility();
 
 }
 
@@ -3561,8 +3597,7 @@ userOrders.filter(function(o){
 return (
 
 (o.userId &&
-currentUser.userId &&
-o.userId === currentUser.userId)
+(o.userId === currentUser.userId || o.userId === currentUser.id))
 
 ||
 
@@ -3953,8 +3988,7 @@ userOrders.filter(function(o){
 return (
 
 (o.userId &&
-currentUser.userId &&
-o.userId === currentUser.userId)
+(o.userId === currentUser.userId || o.userId === currentUser.id))
 
 ||
 
@@ -4088,6 +4122,8 @@ adminLoadFiles(o.id);
 let adminAccessKey="";
 
 function clearAdminPanel(){
+// بيانات الأدمن في الذاكرة بتتمسح كمان — مش الشاشة بس
+adminOrders = [];
 const tbody = document.getElementById("adminTable");
 if(tbody){
 tbody.innerHTML = '<tr><td colspan="8"><div class="empty">سجّل دخول الإدارة لعرض الطلبات.</div></td></tr>';
@@ -4224,7 +4260,7 @@ async function loadAdminOrders(){
 const response=await fetch(API_BASE + "/api/admin/orders",{headers:adminHeaders()});
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر التحقق من الإدارة.");
-userOrders=Array.isArray(data.orders)?data.orders:[];
+adminOrders=Array.isArray(data.orders)?data.orders:[];
 return data.orders;
 }
 
@@ -4302,7 +4338,7 @@ const response=await fetch(API_BASE + "/api/admin/orders",{headers:{"x-sawwiq-ad
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success)throw new Error((data&&data.error)||"مفتاح الإدارة غير صحيح.");
 adminAccessKey=key;
-userOrders=Array.isArray(data.orders)?data.orders:[];
+adminOrders=Array.isArray(data.orders)?data.orders:[];
 const card=document.getElementById("adminLoginCard");
 if(card)card.style.display="none";
 renderAdmin();
@@ -4483,7 +4519,7 @@ document.getElementById(
 )?.value || "all";
 
 let orders =
-[...userOrders];
+[...adminOrders];
 
 if(filter !== "all"){
 
@@ -4500,7 +4536,7 @@ let allBudget = 0;
 let allFees = 0;
 let pending = 0;
 
-userOrders.forEach(function(o){
+adminOrders.forEach(function(o){
 
 // الخدمات الإبداعية سعرها مش ميزانية إعلان ومفيهاش عمولة، فمابتتحسبش هنا
 if(!isCreativeOrder(o)){
@@ -4527,7 +4563,7 @@ pending++;
 document.getElementById(
 "adminOrders"
 ).textContent =
-userOrders.length;
+adminOrders.length;
 
 document.getElementById(
 "adminPending"
@@ -4656,7 +4692,7 @@ ${statusSelectHtml(o)}
 async function changeOrderStatus(orderId,newStatus){
 if(!newStatus)return;
 if(!adminAccessKey && !isAdminSession()){alert("جلسة الإدارة انتهت. افتح لوحة الإدارة مجددًا.");return;}
-const order=userOrders.find(o=>String(o.id)===String(orderId));
+const order=adminOrders.find(o=>String(o.id)===String(orderId));
 if(!order)return;
 try{
 const response=await fetch(API_BASE + "/api/admin/orders/"+encodeURIComponent(order.id),{
@@ -4666,13 +4702,13 @@ body:JSON.stringify({status:newStatus})
 });
 const data=await response.json().catch(()=>null);
 if(!response.ok||!data?.success)throw new Error(data?.error||"تعذر تحديث الطلب.");
-const index=userOrders.findIndex(o=>String(o.id)===String(orderId));
+const index=adminOrders.findIndex(o=>String(o.id)===String(orderId));
 if(index>=0){
 // رد التحديث مش جواه الإجمالي الداخلي (بيتحسب في قائمة الأدمن بس)، فبنحافظ على القديم
-const previousTotal=userOrders[index].totalInternal;
-userOrders[index]=data.order;
+const previousTotal=adminOrders[index].totalInternal;
+adminOrders[index]=data.order;
 if(previousTotal!==undefined&&data.order.totalInternal===undefined){
-userOrders[index].totalInternal=previousTotal;
+adminOrders[index].totalInternal=previousTotal;
 }
 }
 renderAdmin();
@@ -6162,6 +6198,9 @@ floatingSupport.style.display = "none";
 }
 
 updateAuthUI();
+
+// تحديث الدور من السيرفر عند التحميل — تغيير الصلاحية يبان من غير إعادة دخول
+refreshSessionUser();
 
 updateCampaignCost();
 
