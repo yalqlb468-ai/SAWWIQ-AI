@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMetaRouter, metaConfigFromEnv, metaHealth } from "./meta.js";
+import { createMailer } from "./mailer.js";
 import { listDeliverables, saveDeliverable, openDeliverable, deleteDeliverable, allowedTypes, readRevision, writeRevision, storageGet, storagePut, storageDriver } from "./deliverables.js";
 import { machineStatus, startRender, getJob, listJobs, readJobOutput } from "./studio.js";
 
@@ -1865,6 +1866,27 @@ app.patch("/api/orders/:orderCode", requireAuth, async (req, res) => {
 const MAIL_WEBHOOK_URL = (process.env.SAWWIQ_MAIL_WEBHOOK_URL || "").trim();
 const MAIL_WEBHOOK_TOKEN = (process.env.SAWWIQ_MAIL_WEBHOOK_TOKEN || "").trim();
 const MAIL_FROM = (process.env.SAWWIQ_MAIL_FROM || "SAWWIQ <no-reply@example.com>").trim();
+
+// الإرسال المباشر عبر Brevo (بدون خدمة جسر). لو BREVO_API_KEY مش مضبوط،
+// بنرجع لطريق الـWebhook القديم زي ما هو.
+const BREVO_API_KEY = (process.env.BREVO_API_KEY || "").trim();
+const BREVO_API_URL = (process.env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email").trim();
+const BREVO_STATS_URL = (
+  process.env.BREVO_STATS_URL || "https://api.brevo.com/v3/smtp/statistics/aggregatedReport"
+).trim();
+const MAIL_DAILY_CAP = Number(process.env.MAIL_DAILY_CAP) || 250;
+const MAIL_GLOBAL_PER_MINUTE = Number(process.env.MAIL_GLOBAL_PER_MINUTE) || 60;
+const MAIL_PER_RECIPIENT_PER_HOUR = Number(process.env.MAIL_PER_RECIPIENT_PER_HOUR) || 5;
+
+const mailer = createMailer({
+  brevoApiKey: BREVO_API_KEY,
+  brevoUrl: BREVO_API_URL,
+  statsUrl: BREVO_STATS_URL,
+  from: MAIL_FROM,
+  dailyCap: MAIL_DAILY_CAP,
+  globalPerMinute: MAIL_GLOBAL_PER_MINUTE,
+  perRecipientPerHour: MAIL_PER_RECIPIENT_PER_HOUR
+});
 const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_RESET_ATTEMPTS = 5;
 const MAX_VERIFY_ATTEMPTS = 5;
@@ -1887,10 +1909,19 @@ function verifyRateLimit(req, res, next) {
 }
 
 function mailConfigured() {
-  return Boolean(MAIL_WEBHOOK_URL);
+  return mailer.configured || Boolean(MAIL_WEBHOOK_URL);
 }
 
 async function sendMail(to, subject, text) {
+  // المسار الأساسي: Brevo مباشرة، بالسقوف والفحص المغلق
+  if (mailer.configured) {
+    try {
+      return await mailer.send({ to, subject, text });
+    } catch (error) {
+      logError("mail_send_failed", error, { code: error.code || null });
+      throw error;
+    }
+  }
   // التوقيع: الجسر بيرفض أي طلب من غير توقيع صحيح أو أقدم من ٥ دقايق
   const raw = JSON.stringify({ from: MAIL_FROM, to, subject, text });
   const timestamp = String(Math.floor(Date.now() / 1000));
