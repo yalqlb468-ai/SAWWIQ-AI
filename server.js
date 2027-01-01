@@ -449,6 +449,9 @@ const ORDER_STATUSES = [
   "في انتظار الدفع 💳",
   AWAITING_TRANSFER,
   "تم تأكيد الدفع ✅",
+  "بانتظار إضافة الشريك 🤝",
+  "الشريك اتضاف ✅",
+  "الحملة شغالة 📣",
   "جاري التنفيذ 🚀",
   "تم الانتهاء 🎉"
 ];
@@ -2751,7 +2754,7 @@ app.patch("/api/admin/orders/:orderCode", adminRateLimit, requireAdmin, async (r
   }
   try {
     // قفل التشغيل: مفيش "جاري التنفيذ" ولا "تم الانتهاء" قبل تأكيد استلام العمولة
-    const RUNNING = ["جاري التنفيذ 🚀", "تم الانتهاء 🎉"];
+    const RUNNING = ["الحملة شغالة 📣", "جاري التنفيذ 🚀", "تم الانتهاء 🎉"];
     const existing = await supabaseOrdersRequest(`orders?order_code=eq.${encodeURIComponent(req.params.orderCode)}`);
     const current = Array.isArray(existing) ? existing[0] : null;
     if (!current) return res.status(404).json({ success: false, error: "الطلب غير موجود." });

@@ -1420,6 +1420,44 @@ id="campaignCost"
 أدخل الميزانية لمعرفة المبلغ المستحق لسَوِّق.
 </div>
 
+<div class="card" id="partnerCard" style="margin-top:16px;border:1px solid #cbd5e1;padding:16px">
+<h3 style="margin:0 0 6px;font-size:16px">🤝 خطوات إضافة سَوِّق كشريك على حسابك الإعلاني</h3>
+<div style="font-size:12.5px;color:#64748b;margin-bottom:14px;line-height:1.7">
+خطوة واحدة بتتعمل مرة واحدة على حسابك في ميتا، وبتخلي سَوِّق تدير حملتك من غير ما تاخد ميزانيتك.
+</div>
+
+<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:12px">
+<b style="flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:#16a34a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px">1</b>
+<div style="font-size:13.5px;line-height:1.7;color:#1e293b">افتح Meta Business Suite ← إعدادات النشاط ← حسابات إعلانية ← اختار حسابك.</div>
+</div>
+
+<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:12px">
+<b style="flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:#16a34a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px">2</b>
+<div style="flex:1 1 auto;font-size:13.5px;line-height:1.7;color:#1e293b">
+اضغط «إضافة شريك» والصق رقم سَوِّق:
+<div style="display:flex;gap:8px;align-items:center;direction:ltr;margin-top:8px">
+<code id="businessIdValue" style="flex:1 1 auto;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:9px 10px;font-size:13px;text-align:center;letter-spacing:1px">000000000000000</code>
+<button type="button" class="btn" id="copyBusinessIdBtn" onclick="copyBusinessId(event)" style="flex:0 0 auto;padding:9px 12px;font-size:12.5px;white-space:nowrap">انسخ الرقم</button>
+</div>
+<div style="font-size:11.5px;color:#b45309;margin-top:6px">رقم مؤقت للمعاينة — هيتبدل برقم سَوِّق الحقيقي.</div>
+</div>
+</div>
+
+<div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:12px">
+<b style="flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:#16a34a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px">3</b>
+<div style="font-size:13.5px;line-height:1.7;color:#1e293b">علّم على «إدارة الحملات» و«مشاهدة الأداء» ثم أرسل الطلب.</div>
+</div>
+
+<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.7;color:#166534;margin-bottom:12px">
+ميزانية الإعلان ووسيلة الدفع بتفضل باسمك في ميتا. سَوِّق بتاخد عمولة إدارة الحملة بس.
+</div>
+
+<label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#334155;white-space:nowrap">
+<input type="checkbox" id="partnerAddedCheck" onchange="markPartnerAdded(this.checked)" style="width:18px;height:18px;flex:0 0 auto">
+أضفت سَوِّق كشريك
+</label>
+</div>
+
 <button
 class="btn btn-primary"
 style="width:100%;margin-top:15px"
@@ -3321,6 +3359,25 @@ ${rangeNotice}
 }
 
 
+// رقم سَوِّق في ميتا — مؤقت للمعاينة لحد ما إسلام يبعت الرقم الحقيقي
+const SAWWIQ_BUSINESS_ID = "000000000000000";
+
+function copyBusinessId(event){
+if(event){ event.preventDefault(); event.stopPropagation(); }
+const button = document.getElementById("copyBusinessIdBtn");
+try{
+navigator.clipboard.writeText(SAWWIQ_BUSINESS_ID);
+if(button){ button.textContent = "اتنسخ ✓"; setTimeout(function(){ button.textContent = "انسخ الرقم"; }, 1500); }
+}catch(error){
+if(button){ button.textContent = SAWWIQ_BUSINESS_ID; }
+}
+}
+
+// العميل بيعلّم إنه ضاف الشريك — علامة محلية بس، مش بتغيّر حالة الطلب
+function markPartnerAdded(checked){
+try{ localStorage.setItem("sawwiq_partner_added", checked ? "1" : "0"); }catch(error){}
+}
+
 async function launchAICampaign(){
 
 if(!currentUser){
@@ -4256,6 +4313,9 @@ const CAMPAIGN_STATUS_OPTIONS = [
 "في انتظار الدفع 💳",
 "في انتظار تأكيد التحويل 📞",
 "تم تأكيد الدفع ✅",
+"بانتظار إضافة الشريك 🤝",
+"الشريك اتضاف ✅",
+"الحملة شغالة 📣",
 "جاري التنفيذ 🚀",
 "تم الانتهاء 🎉"
 ];
