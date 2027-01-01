@@ -22,7 +22,7 @@ const ROOT = process.env.SAWWIQ_DELIVERABLES_DIR || path.join(process.cwd(), "de
 ========================= */
 const DRIVER = String(process.env.SAWWIQ_DELIVERABLES_DRIVER || "local").toLowerCase();
 const SB_URL = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const SB_KEY = String(process.env.SUPABASE_DATA_KEY || process.env.SUPABASE_SERVICE_KEY || "");
+const SB_KEY = String(process.env.SUPABASE_DATA_KEY || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_KEY || "");
 const SB_BUCKET = String(process.env.SAWWIQ_DELIVERABLES_BUCKET || "deliverables");
 
 function supabaseReady() {
