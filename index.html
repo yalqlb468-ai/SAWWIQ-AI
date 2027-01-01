@@ -2741,6 +2741,10 @@ const codeDigits = code.replace("+","");
 if(codeDigits && local.startsWith(codeDigits) && local.length > codeDigits.length){
 local = local.slice(codeDigits.length);
 }
+// الصفر المحلي في أول الرقم بيتشال (0910000123 → 910000123) قبل ما يتجمّع مع كود الدولة
+if(local.startsWith("0") && local.length > 1){
+local = local.slice(1);
+}
 if(local.length < 6 || local.length > 12){
 return { ok:false, reason:"length", phone:"" };
 }
