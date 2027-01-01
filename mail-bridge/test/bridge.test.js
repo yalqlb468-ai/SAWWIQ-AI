@@ -4,27 +4,32 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer, request as httpRequest } from "node:http";
+import { createServer } from "node:http";
 import { once } from "node:events";
-import { createBridge, parseFrom, clientIp, signBody, makeDailyCounter } from "../index.js";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { createBridge, parseFrom, signBody, makeDailyCounter } from "../index.js";
 
 const TOKEN = "bridge-token-1234567890";
 const FROM = "SAWWIQ <no-reply@sawwiq.test>";
 const DAY = () => new Date().toISOString().slice(0, 10);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 async function startFakeBrevo() {
-  const state = { calls: [], mode: "ok", statsMode: "ok", byDay: {} };
+  // lagSends: بيحاكي تأخير إحصائيات Brevo — العدد اللي بيرجعه أقل من الحقيقة
+  const state = { calls: [], mode: "ok", statsMode: "ok", byDay: {}, lagSends: 0 };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    // إحصائيات Brevo: عدد الرسائل النهاردة (المصدر الدائم للعدّاد)
     if (url.pathname === "/v3/smtp/statistics/aggregatedReport") {
       if (state.statsMode === "fail") {
         res.writeHead(500, { "Content-Type": "application/json" });
         return res.end(JSON.stringify({ message: "boom" }));
       }
       const day = url.searchParams.get("startDate");
+      const reported = Math.max(0, (state.byDay[day] || 0) - state.lagSends);
       res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ range: day, requests: state.byDay[day] || 0 }));
+      return res.end(JSON.stringify({ range: day, requests: reported }));
     }
     let body = "";
     req.on("data", (c) => { body += c; });
@@ -58,47 +63,6 @@ async function startBridge(options) {
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-/**
- * محاكاة الحافة اللي قدام الجسر: Cloudflare → Render.
- * - mode "reject": لو العميل بعت cf-connecting-ip بنفسه → 403 (زي كلاودفلير بالظبط)
- * - mode "overwrite": بيمسح القيمة الجاية ويحط عنوان العميل الحقيقي
- * وفي الحالتين بيضيف عنوان العميل في آخر X-Forwarded-For (كلاودفلير بيضيف مش بيستبدل).
- */
-async function startEdge({ target, mode = "reject", clientIp: edgeClientIp = "203.0.113.7" }) {
-  const seen = [];
-  const server = createServer((req, res) => {
-    const supplied = req.headers["cf-connecting-ip"];
-    if (mode === "reject" && supplied) {
-      seen.push({ path: req.url, rejected: true, supplied });
-      res.writeHead(403, { "Content-Type": "text/plain" });
-      return res.end("error code: 1000");
-    }
-    const incoming = String(req.headers["x-forwarded-for"] || "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    // وضع "append-self": الحافة بتحط عنوان نفسها في آخر السلسلة كمان
-    // (يعني آخر عنوان في XFF = عنوان الحافة المشترك، مش العميل)
-    const who = mode === "append-self" ? String(req.headers["x-test-client"] || edgeClientIp) : edgeClientIp;
-    const chain = mode === "append-self" ? [...incoming, who, "10.0.0.5"] : [...incoming, who];
-    const headers = {
-      ...req.headers,
-      "cf-connecting-ip": who,
-      "x-forwarded-for": chain.join(", ")
-    };
-    seen.push({ path: req.url, rejected: false, forwardedFor: headers["x-forwarded-for"] });
-    const proxied = httpRequest(target + req.url, { method: req.method, headers }, (upstream) => {
-      res.writeHead(upstream.statusCode, upstream.headers);
-      upstream.pipe(res);
-    });
-    proxied.on("error", () => { res.writeHead(502); res.end(); });
-    req.pipe(proxied);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  return { seen, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
-}
-
 // نفس اللي التطبيق بيعمله: توكن + توقيع + طابع زمني
 function send(url, body, { token = TOKEN, timestamp, signature, extraHeaders = {} } = {}) {
   const raw = JSON.stringify(body);
@@ -124,124 +88,36 @@ test("parseFrom بيفهم الصيغتين", () => {
   assert.deepEqual(parseFrom("no-reply@sawwiq.test"), { email: "no-reply@sawwiq.test" });
 });
 
-test("clientIp: cf-connecting-ip هي المصدر، وX-Forwarded-For مش موثوق", () => {
-  // كلاودفلير كتب العنوان الحقيقي، والعميل حطّ عنوان في XFF — بناخد بتاع كلاودفلير
-  const viaCloudflare = {
-    headers: { "cf-connecting-ip": "198.51.100.9", "x-forwarded-for": "9.9.9.9, 8.8.8.8" },
-    socket: { remoteAddress: "10.0.0.1" }
-  };
-  assert.equal(clientIp(viaCloudflare), "198.51.100.9");
-
-  // ترويسة كلاودفلير بقيمة مش IP → بتترمي، ونرجع لآخر عنوان في XFF
-  const bogus = {
-    headers: { "cf-connecting-ip": "not-an-ip", "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
-    socket: { remoteAddress: "10.0.0.1" }
-  };
-  assert.equal(clientIp(bogus), "5.6.7.8");
-
-  // مفيش أي ترويسة → عنوان الاتصال
-  assert.equal(clientIp({ headers: {}, socket: { remoteAddress: "10.0.0.1" } }), "10.0.0.1");
-  // IPv6 mapped بيتظبط
-  assert.equal(clientIp({ headers: { "cf-connecting-ip": "::ffff:203.0.113.5" }, socket: {} }), "203.0.113.5");
-});
-
-test("clientIp: تزوير X-Forwarded-For مش بيغيّر العنوان اللي الحد بيحسب عليه", async () => {
-  const brevo = await startFakeBrevo();
-  const bridge = await startBridge({
-    brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN, perMinute: 3
-  });
-  // حافة بتحط عنوان العميل الحقيقي في cf-connecting-ip وبتضيفه آخر XFF
-  const edge = await startEdge({ target: bridge.url, mode: "overwrite", clientIp: "203.0.113.7" });
-  try {
-    // كل طلب بيدّعي عنوان مختلف في XFF — لو الحد بيقرا XFF كان كل طلب خد سلّة جديدة
-    for (let i = 1; i <= 3; i += 1) {
-      const res = await send(edge.url, { ...mail, to: `user${i}@example.com` }, {
-        extraHeaders: { "x-forwarded-for": `10.10.10.${i}, 172.16.0.${i}` }
-      });
-      assert.equal(res.status, 200, `الطلب ${i} المفروض يعدي`);
-    }
-    const blocked = await send(edge.url, { ...mail, to: "user4@example.com" }, {
-      extraHeaders: { "x-forwarded-for": "10.10.10.99" }
-    });
-    assert.equal(blocked.status, 429);
-    assert.equal((await blocked.json()).error, "too_many_requests", "نفس السلّة رغم تغيير العنوان المزوّر");
-  } finally {
-    bridge.server.close();
-    edge.close();
-    brevo.close();
+test("مفيش أي ترويسة يكتبها المستدعي بتأثر على قرار الجسر (ثابت في الكود)", async () => {
+  const source = await readFile(path.join(HERE, "..", "index.js"), "utf8");
+  const code = source
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("*") && !line.trim().startsWith("//"))
+    .join("\n");
+  for (const header of ["x-forwarded-for", "cf-connecting-ip", "x-real-ip", "x-client-ip"]) {
+    assert.equal(code.toLowerCase().includes(header), false, `الكود مابيقراش ${header}`);
   }
+  assert.equal(/clientIp/.test(code), false, "مفيش أي منطق بيبني على عنوان الزائر");
+  assert.equal(/req\.socket/.test(code), false, "ولا على عنوان الاتصال");
 });
 
-test("لو آخر عنوان في XFF بقى عنوان الحافة المشترك: كل عميل ليه سلّته", async () => {
-  const brevo = await startFakeBrevo();
-  const bridge = await startBridge({
-    brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN, perMinute: 3
-  });
-  const edge = await startEdge({ target: bridge.url, mode: "append-self" });
-  try {
-    // العميل الأول بيستهلك سلّته بالكامل
-    for (let i = 0; i < 3; i += 1) {
-      const res = await send(edge.url, { ...mail, to: `c1-${i}@example.com` }, {
-        extraHeaders: { "x-test-client": "203.0.113.7" }
-      });
-      assert.equal(res.status, 200);
-    }
-    const sameClient = await send(edge.url, { ...mail, to: "c1-x@example.com" }, {
-      extraHeaders: { "x-test-client": "203.0.113.7" }
-    });
-    assert.equal(sameClient.status, 429, "نفس العميل اتقفل");
-    // عميل تاني من نفس الحافة لازم يعدي — لو كنا بنقرا آخر عنوان في XFF
-    // كان اتحسب على عنوان الحافة المشترك واتقفل ظلم
-    const otherClient = await send(edge.url, { ...mail, to: "c2@example.com" }, {
-      extraHeaders: { "x-test-client": "198.51.100.20" }
-    });
-    assert.equal(otherClient.status, 200, "عميل تاني ليه سلّة لوحده");
-  } finally {
-    bridge.server.close();
-    edge.close();
-    brevo.close();
-  }
-});
-
-test("تزوير cf-connecting-ip نفسه بيترفض عند الحافة (403) ومابيوصلش الجسر", async () => {
-  const brevo = await startFakeBrevo();
-  const bridge = await startBridge({
-    brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN
-  });
-  const edge = await startEdge({ target: bridge.url, mode: "reject" });
-  try {
-    const forged = await send(edge.url, mail, { extraHeaders: { "cf-connecting-ip": "1.2.3.4" } });
-    assert.equal(forged.status, 403);
-    assert.equal(brevo.state.calls.length, 0, "الطلب المزوّر ماوصلش Brevo");
-    assert.equal(edge.seen[0].rejected, true);
-    // من غير تزوير بيعدي عادي
-    const clean = await send(edge.url, mail);
-    assert.equal(clean.status, 200);
-  } finally {
-    bridge.server.close();
-    edge.close();
-    brevo.close();
-  }
-});
-
-test("سقف الخدمة في الدقيقة بيشتغل حتى لو العنوان بيتغيّر مع كل طلب", async () => {
+test("تبديل ترويسات الهوية ما بيغيّرش النتيجة: السقف الإجمالي هو اللي بيحدد", async () => {
   const brevo = await startFakeBrevo();
   const bridge = await startBridge({
     brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN,
-    perMinute: 100, globalPerMinute: 3, dailyCap: 100
+    globalPerMinute: 2, dailyCap: 100
   });
   try {
-    for (let i = 1; i <= 3; i += 1) {
-      const res = await send(bridge.url, { ...mail, to: `g${i}@example.com` }, {
-        extraHeaders: { "cf-connecting-ip": `198.51.100.${i}` }
-      });
-      assert.equal(res.status, 200);
-    }
-    const blocked = await send(bridge.url, { ...mail, to: "g4@example.com" }, {
-      extraHeaders: { "cf-connecting-ip": "198.51.100.99" }
-    });
-    assert.equal(blocked.status, 429);
-    assert.equal((await blocked.json()).error, "service_rate_limited");
+    const identities = [
+      { "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "1.1.1.1" },
+      { "cf-connecting-ip": "198.51.100.9", "x-forwarded-for": "2.2.2.2, 3.3.3.3" },
+      { "cf-connecting-ip": "192.0.2.44", "x-real-ip": "4.4.4.4" }
+    ];
+    assert.equal((await send(bridge.url, { ...mail, to: "a@example.com" }, { extraHeaders: identities[0] })).status, 200);
+    assert.equal((await send(bridge.url, { ...mail, to: "b@example.com" }, { extraHeaders: identities[1] })).status, 200);
+    const third = await send(bridge.url, { ...mail, to: "c@example.com" }, { extraHeaders: identities[2] });
+    assert.equal(third.status, 429, "تغيير الترويسات مابيفتحش سلّة جديدة");
+    assert.equal((await third.json()).error, "service_rate_limited");
   } finally {
     bridge.server.close();
     brevo.close();
@@ -331,6 +207,7 @@ test("الجسر: السقف اليومي بيقفل الإرسال وبيبان
     assert.equal(health.sentToday, 2);
     assert.equal(health.dailyCap, 2);
     assert.equal(health.dailySource, "brevo");
+    assert.equal(health.usageVerified, true);
     assert.equal(health.providerRequestsToday, 2);
   } finally {
     bridge.server.close();
@@ -370,21 +247,62 @@ test("السقف اليومي بيعيش بعد إعادة التشغيل وبي
   }
 });
 
-test("لو إحصائيات Brevo وقعت: بنكمل بعدّاد الذاكرة وبنقولها في /health", async () => {
+test("لو Brevo مش متاح: الجسر مابيبعتش خالص (503 usage_unverified)", async () => {
   const brevo = await startFakeBrevo();
   brevo.state.statsMode = "fail";
+  const bridge = await startBridge({
+    brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN, dailyCap: 250
+  });
+  try {
+    const refused = await send(bridge.url, mail);
+    assert.equal(refused.status, 503, "مفيش إرسال على أمل إن الرقم صح");
+    const body = await refused.json();
+    assert.equal(body.error, "usage_unverified");
+    assert.equal(body.reason, "stats_500");
+    assert.equal(brevo.state.calls.length, 0, "ولا رسالة واحدة وصلت للمزوّد");
+    const health = await (await fetch(`${bridge.url}/health`)).json();
+    assert.equal(health.usageVerified, false);
+    assert.equal(health.dailySource, "unverified");
+    assert.equal(health.sentToday, null);
+    assert.equal(health.statsError, "stats_500");
+  } finally {
+    bridge.server.close();
+    brevo.close();
+  }
+});
+
+test("لو إحصائيات Brevo بترجع تأخير: عدّاد الذاكرة بيسدّ الفجوة في نفس العملية", async () => {
+  const brevo = await startFakeBrevo();
+  brevo.state.lagSends = 5; // المزوّد بيقول 0 دايمًا
+  const bridge = await startBridge({
+    brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN, dailyCap: 2
+  });
+  try {
+    assert.equal((await send(bridge.url, { ...mail, to: "a@example.com" })).status, 200);
+    assert.equal((await send(bridge.url, { ...mail, to: "b@example.com" })).status, 200);
+    const third = await send(bridge.url, { ...mail, to: "c@example.com" });
+    assert.equal(third.status, 429, "التأخير مش بيفتح إرسال زيادة");
+    assert.equal(brevo.state.calls.length, 2);
+  } finally {
+    bridge.server.close();
+    brevo.close();
+  }
+});
+
+test("طلبين متزامنين مايعدّوش آخر مكان في السقف مع بعض", async () => {
+  const brevo = await startFakeBrevo();
+  brevo.state.lagSends = 5; // الإحصائيات متأخرة، فالذاكرة والقفل هما اللي بيحميوا
   const bridge = await startBridge({
     brevoApiKey: "test-key", brevoUrl: brevo.url, statsUrl: brevo.statsUrl, bridgeToken: TOKEN, dailyCap: 1
   });
   try {
-    assert.equal((await send(bridge.url, { ...mail, to: "a@example.com" })).status, 200);
-    const blocked = await send(bridge.url, { ...mail, to: "b@example.com" });
-    assert.equal(blocked.status, 429);
-    assert.equal((await blocked.json()).source, "memory");
-    const health = await (await fetch(`${bridge.url}/health`)).json();
-    assert.equal(health.dailySource, "memory");
-    assert.equal(health.statsError, "stats_500");
-    assert.equal(health.sentToday, 1);
+    const [first, second] = await Promise.all([
+      send(bridge.url, { ...mail, to: "a@example.com" }),
+      send(bridge.url, { ...mail, to: "b@example.com" })
+    ]);
+    const statuses = [first.status, second.status].sort();
+    assert.deepEqual(statuses, [200, 429], "واحد بس اللي بيعدي");
+    assert.equal(brevo.state.calls.length, 1, "رسالة واحدة بس وصلت للمزوّد");
   } finally {
     bridge.server.close();
     brevo.close();
@@ -460,8 +378,8 @@ test("الجسر: /health بيرد من غير توكن", async () => {
     assert.equal(body.ok, true);
     assert.equal(body.configured, true);
     assert.equal(body.dailyCap > 0, true);
-    assert.equal(body.ipHeader, "cf-connecting-ip");
     assert.equal(body.globalPerMinute > 0, true);
+    assert.equal(body.usageVerified, false, "المزوّد مش متاح فالحالة بتقول كده");
   } finally {
     bridge.server.close();
   }

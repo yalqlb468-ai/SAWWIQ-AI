@@ -7,6 +7,12 @@
  *   التوقيع = hex(HMAC-SHA256(MAIL_BRIDGE_TOKEN, "<timestamp>.<body الخام>"))
  * والجسر بيرفض أي طلب أقدم من ٥ دقايق (منع إعادة الإرسال).
  *
+ * مبدأ التصميم: مفيش أي قرار في الجسر بيعتمد على ترويسة يقدر المستدعي يكتبها.
+ * - مفيش تحديد لكل IP هنا خالص: عنوان الزائر مش موثوق في طبقة السيرفر-للسيرفر
+ *   (الجسر بيتكلم مع تطبيقنا بس، ومفيش عميل نهائي بيوصله). الحدود كلها إما
+ *   على الهوية (توكن + توقيع) أو على الخدمة كلها أو على المستلم.
+ * - السقف اليومي بيتقرأ من Brevo نفسه، ولو مقدرناش نتحقق منه الطلب بيترفض.
+ *
  * متغيرات البيئة المطلوبة:
  *   BREVO_API_KEY      مفتاح Brevo (سري)
  *   MAIL_BRIDGE_TOKEN  نفس قيمة SAWWIQ_MAIL_WEBHOOK_TOKEN في تطبيق سَوِّق (سري)
@@ -20,7 +26,6 @@
  */
 import { createServer } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { isIP } from "node:net";
 
 const BREVO_API_KEY = (process.env.BREVO_API_KEY || "").trim();
 const BRIDGE_TOKEN = (process.env.MAIL_BRIDGE_TOKEN || "").trim();
@@ -31,16 +36,15 @@ const BREVO_STATS_URL = (
 const MAIL_FROM_EMAIL = (process.env.MAIL_FROM_EMAIL || "").trim().toLowerCase();
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_BODY_BYTES = 32 * 1024;
-const PER_MINUTE = 30;
-// سقف إجمالي في الدقيقة لكل الخدمة — مش معتمد على عنوان الزائر خالص
+// سقف إجمالي في الدقيقة لكل الخدمة
 const GLOBAL_PER_MINUTE = Number(process.env.MAIL_GLOBAL_PER_MINUTE) || 60;
-// Brevo المجاني ٣٠٠ رسالة/يوم — بنسيب ٥٠ هامش للرسائل اليدوية
+// Brevo المجاني ٣٠٠ رسالة/يوم — بنسيب ٥٠ هامش للرسائل اليدوية ولتأخير الإحصائيات
 const DAILY_CAP = Number(process.env.MAIL_DAILY_CAP) || 250;
 // سقف لكل مستلم في الساعة — يمنع استخدام الجسر في إغراق صندوق واحد
 const PER_RECIPIENT_PER_HOUR = 5;
 // أقصى فرق مسموح بين وقت التوقيع ووقت الوصول
 const SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
-// كام نستنى رد إحصائيات Brevo، وكام نكاش النتيجة لصفحة /health
+// كام نستنى رد إحصائيات Brevo، وكام نكاش النتيجة لصفحة /health بس
 const STATS_TIMEOUT_MS = 4000;
 const STATS_CACHE_MS = 30_000;
 
@@ -48,12 +52,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /* =========================
    عدّاد اليوم
-   المشكلة: عدّاد في الذاكرة بيتصفّر مع كل إعادة تشغيل (وRender بيعيد التشغيل)،
-   ومش بيتشارك بين نسختين. فالسقف الحقيقي ماكانش ٢٥٠.
-   الحل: العدّاد الرسمي = إحصائيات Brevo نفسها (requests لليوم) — بتعيش على
-   السيرفر بتاعهم، فبتفضل صح بعد أي إعادة تشغيل وبتتشارك بين كل النسخ.
-   وبناخد الأكبر بينها وبين عدّاد الذاكرة (الذاكرة بتغطي تأخير الإحصائيات
-   في نفس العملية).
+   المصدر الرسمي هو Brevo نفسه (requests لليوم UTC)، فمابيتصفّرش مع إعادة
+   التشغيل وبيتشارك بين كل النسخ. عدّاد الذاكرة موجود كحد أدنى بيغطي تأخير
+   الإحصائيات جوه نفس العملية.
+   ولو مقدرناش نقرأ إحصائيات Brevo، الجسر مابيبعتش خالص (fail-closed) ويرجّع
+   503 usage_unverified — مفيش إرسال على أمل إن الرقم صح.
    ========================= */
 
 export function makeDailyCounter({ now = () => Date.now() } = {}) {
@@ -78,32 +81,6 @@ export function makeDailyCounter({ now = () => Date.now() } = {}) {
       sent += 1;
     }
   };
-}
-
-/* =========================
-   عنوان الزائر الحقيقي
-   السلسلة: العميل → Cloudflare → Render → الجسر.
-   - Cloudflare بيحط `cf-connecting-ip` = عنوان العميل، وبيرفض (403) أي طلب
-     العميل نفسه فيه الترويسة دي، فالقيمة اللي بتوصل مش بيكتبها العميل.
-   - `x-forwarded-for` كلاودفلير بيضيف عليه مش بيستبدله، فأول عنوان فيه
-     بيتحكم فيه العميل. عشان كده مش بنقراه إلا كاحتياطي وبناخد آخر عنوان.
-   - وأي قيمة لازم تكون IP صالح، وإلا بتترمي.
-   ========================= */
-
-export function normalizeIp(value) {
-  const text = String(value == null ? "" : value).trim().replace(/^::ffff:/i, "");
-  return isIP(text) ? text : "";
-}
-
-export function clientIp(req) {
-  const fromCloudflare = normalizeIp(req.headers && req.headers["cf-connecting-ip"]);
-  if (fromCloudflare) return fromCloudflare;
-  const forwarded = String((req.headers && req.headers["x-forwarded-for"]) || "")
-    .split(",")
-    .map((part) => normalizeIp(part))
-    .filter(Boolean);
-  if (forwarded.length) return forwarded[forwarded.length - 1];
-  return normalizeIp(req.socket && req.socket.remoteAddress) || "unknown";
 }
 
 export function signBody(token, timestamp, rawBody) {
@@ -163,7 +140,6 @@ export function createBridge({
   bridgeToken = BRIDGE_TOKEN,
   allowFrom = MAIL_FROM_EMAIL,
   dailyCap = DAILY_CAP,
-  perMinute = PER_MINUTE,
   globalPerMinute = GLOBAL_PER_MINUTE,
   requireSignature = true,
   now = () => Date.now(),
@@ -171,25 +147,20 @@ export function createBridge({
   statsCacheMs = STATS_CACHE_MS
 } = {}) {
   const daily = makeDailyCounter({ now });
-  const hits = new Map();
   const recipientHits = new Map();
   const globalHits = [];
-  let statsCache = null; // { day, value, at, ok, error }
-  let statsLastError = "";
+  let statsCache = null; // { day, value, ok, error, at } — لصفحة /health بس
 
-  function rateLimited(ip) {
-    const at = now();
-    const recent = (hits.get(ip) || []).filter((t) => at - t < 60_000);
-    if (recent.length >= perMinute) {
-      hits.set(ip, recent);
-      return true;
-    }
-    recent.push(at);
-    hits.set(ip, recent);
-    return false;
+  // قفل: من لحظة قراءة العدّاد لحد ما الرسالة تتبعت، طلب واحد بس بيعدي.
+  // كده طلبين متزامنين ماياخدوش آخر مكان في السقف مع بعض.
+  let tail = Promise.resolve();
+  function withSendLock(task) {
+    const run = tail.then(task, task);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
   }
 
-  // سقف الخدمة ككل — بيشتغل حتى لو العنوان مزوّر أو متغيّر مع كل طلب
+  // سقف الخدمة ككل في الدقيقة — مستقل عن أي ترويسة
   function globalLimited() {
     const at = now();
     while (globalHits.length && at - globalHits[0] >= 60_000) globalHits.shift();
@@ -210,7 +181,7 @@ export function createBridge({
     return false;
   }
 
-  // كام رسالة اتبعتت النهاردة على حساب Brevo — المصدر الدائم
+  // كام رسالة اتبعتت النهاردة على حساب Brevo — المصدر الوحيد للرقم
   async function providerUsed(day) {
     if (!brevoApiKey) return { value: 0, ok: false, error: "no_key" };
     const controller = new AbortController();
@@ -223,11 +194,10 @@ export function createBridge({
       if (!response.ok) return { value: 0, ok: false, error: `stats_${response.status}` };
       const data = await response.json().catch(() => null);
       const requests = Number(data && data.requests);
-      return {
-        value: Number.isFinite(requests) && requests > 0 ? Math.floor(requests) : 0,
-        ok: true,
-        error: ""
-      };
+      if (!Number.isFinite(requests) || requests < 0) {
+        return { value: 0, ok: false, error: "stats_unreadable" };
+      }
+      return { value: Math.floor(requests), ok: true, error: "" };
     } catch (error) {
       const aborted = error && (error.name === "AbortError" || error.code === "ABORT_ERR");
       return { value: 0, ok: false, error: aborted ? "stats_timeout" : "stats_unreachable" };
@@ -236,55 +206,36 @@ export function createBridge({
     }
   }
 
-  async function usedToday({ fresh = false } = {}) {
+  async function usageSnapshot({ fresh = false } = {}) {
     const day = daily.day();
-    const memory = daily.value();
-    let provider;
     const cached = statsCache && statsCache.day === day && now() - statsCache.at < statsCacheMs;
-    if (cached && !fresh) {
-      provider = { value: statsCache.value, ok: statsCache.ok, error: statsCache.error };
-    } else {
-      provider = await providerUsed(day);
-      statsCache = { day, value: provider.value, at: now(), ok: provider.ok, error: provider.error };
-      if (!provider.ok) statsLastError = provider.error;
-      else statsLastError = "";
-    }
-    return {
-      used: Math.max(memory, provider.value),
-      memory,
-      provider: provider.value,
-      source: provider.ok ? "brevo" : "memory"
-    };
+    if (cached && !fresh) return statsCache;
+    const result = { day, ...(await providerUsed(day)), at: now() };
+    statsCache = result;
+    return result;
   }
 
   return createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/health") {
-      const dailyUsed = await usedToday();
+      const snap = await usageSnapshot();
       return json(res, 200, {
         ok: true,
         provider: "brevo",
         configured: Boolean(brevoApiKey && bridgeToken),
-        sentToday: dailyUsed.used,
+        usageVerified: snap.ok,
+        dailySource: snap.ok ? "brevo" : "unverified",
+        sentToday: snap.ok ? Math.max(daily.value(), snap.value) : null,
+        providerRequestsToday: snap.ok ? snap.value : null,
+        memorySentToday: daily.value(),
         dailyCap,
-        dailySource: dailyUsed.source,
-        providerRequestsToday: dailyUsed.provider,
-        memorySentToday: dailyUsed.memory,
         perRecipientPerHour: PER_RECIPIENT_PER_HOUR,
-        perMinutePerIp: perMinute,
         globalPerMinute,
-        ipHeader: "cf-connecting-ip",
-        ...(dailyUsed.source === "memory" && statsLastError ? { statsError: statsLastError } : {})
+        ...(snap.ok ? {} : { statsError: snap.error })
       });
     }
 
     if (req.method !== "POST" || req.url !== "/") {
       return json(res, 404, { success: false, error: "not_found" });
-    }
-
-    const ip = clientIp(req);
-
-    if (rateLimited(ip)) {
-      return json(res, 429, { success: false, error: "too_many_requests" });
     }
 
     const auth = String(req.headers.authorization || "");
@@ -314,7 +265,7 @@ export function createBridge({
     }
 
     if (globalLimited()) {
-      return json(res, 429, { success: false, error: "service_rate_limited" });
+      return json(res, 429, { success: false, error: "service_rate_limited", globalPerMinute });
     }
 
     let payload;
@@ -339,44 +290,56 @@ export function createBridge({
       return json(res, 503, { success: false, error: "provider_not_configured" });
     }
 
-    const dailyUsed = await usedToday({ fresh: true });
-    if (dailyUsed.used >= dailyCap) {
-      return json(res, 429, {
-        success: false,
-        error: "daily_cap_reached",
-        sentToday: dailyUsed.used,
-        dailyCap,
-        source: dailyUsed.source
-      });
-    }
-    if (recipientLimited(to)) {
-      return json(res, 429, { success: false, error: "recipient_rate_limited" });
-    }
-
-    try {
-      const response = await fetchImpl(brevoUrl, {
-        method: "POST",
-        headers: {
-          "api-key": brevoApiKey,
-          "Content-Type": "application/json",
-          Accept: "application/json"
-        },
-        body: JSON.stringify({
-          sender: from,
-          to: [{ email: to }],
-          subject,
-          textContent: text
-        })
-      });
-      if (!response.ok) {
-        return json(res, 502, { success: false, error: "provider_failed", status: response.status });
+    return withSendLock(async () => {
+      // قراءة طازة للعدّاد جوه القفل: لا كاش، ولا اعتماد على الذاكرة لوحدها
+      const snap = await usageSnapshot({ fresh: true });
+      if (!snap.ok) {
+        return json(res, 503, {
+          success: false,
+          error: "usage_unverified",
+          reason: snap.error,
+          dailyCap
+        });
       }
-      daily.bump();
-      const data = await response.json().catch(() => null);
-      return json(res, 200, { success: true, messageId: (data && data.messageId) || null });
-    } catch {
-      return json(res, 502, { success: false, error: "provider_unreachable" });
-    }
+      const used = Math.max(daily.value(), snap.value);
+      if (used >= dailyCap) {
+        return json(res, 429, {
+          success: false,
+          error: "daily_cap_reached",
+          sentToday: used,
+          dailyCap,
+          source: "brevo"
+        });
+      }
+      if (recipientLimited(to)) {
+        return json(res, 429, { success: false, error: "recipient_rate_limited", perRecipientPerHour: PER_RECIPIENT_PER_HOUR });
+      }
+
+      try {
+        const response = await fetchImpl(brevoUrl, {
+          method: "POST",
+          headers: {
+            "api-key": brevoApiKey,
+            "Content-Type": "application/json",
+            Accept: "application/json"
+          },
+          body: JSON.stringify({
+            sender: from,
+            to: [{ email: to }],
+            subject,
+            textContent: text
+          })
+        });
+        if (!response.ok) {
+          return json(res, 502, { success: false, error: "provider_failed", status: response.status });
+        }
+        daily.bump();
+        const data = await response.json().catch(() => null);
+        return json(res, 200, { success: true, messageId: (data && data.messageId) || null });
+      } catch {
+        return json(res, 502, { success: false, error: "provider_unreachable" });
+      }
+    });
   });
 }
 
