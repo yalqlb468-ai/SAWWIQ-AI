@@ -1891,13 +1891,25 @@ function mailConfigured() {
 }
 
 async function sendMail(to, subject, text) {
+  // التوقيع: الجسر بيرفض أي طلب من غير توقيع صحيح أو أقدم من ٥ دقايق
+  const raw = JSON.stringify({ from: MAIL_FROM, to, subject, text });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = MAIL_WEBHOOK_TOKEN
+    ? createHmac("sha256", MAIL_WEBHOOK_TOKEN).update(`${timestamp}.${raw}`).digest("hex")
+    : "";
   const response = await fetch(MAIL_WEBHOOK_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(MAIL_WEBHOOK_TOKEN ? { Authorization: `Bearer ${MAIL_WEBHOOK_TOKEN}` } : {})
+      ...(MAIL_WEBHOOK_TOKEN
+        ? {
+            Authorization: `Bearer ${MAIL_WEBHOOK_TOKEN}`,
+            "x-sawwiq-timestamp": timestamp,
+            "x-sawwiq-signature": signature
+          }
+        : {})
     },
-    body: JSON.stringify({ from: MAIL_FROM, to, subject, text })
+    body: raw
   });
   if (!response.ok) {
     const error = new Error("mail_send_failed");
